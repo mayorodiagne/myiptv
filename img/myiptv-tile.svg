@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff2a36"/><stop offset="1" stop-color="#a3000b"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="400" fill="#a3000b"/>
+  <rect width="400" height="400" fill="url(#g)"/>
+  <polygon points="158,118 158,252 272,185" fill="#ffffff"/>
+  <text x="200" y="300" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="72" fill="#ffffff">MY</text>
+  <text x="200" y="356" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="54" fill="#ffd7d9">IPTV</text>
+</svg>
