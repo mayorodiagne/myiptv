@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.7';
+  var VERSION = '1.1.8';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -1057,7 +1057,8 @@
     var html = '<div style="font-size:2rem;color:#9a9aa2;margin:1rem 0 1.4rem">Playlists enregistrées</div>';
     for (var i = 0; i < sources.length; i++) {
       var s = sources[i];
-      var detail = s.type === 'm3u' ? s.url : (s.host + ' · ' + s.user);
+      // Sécurité : jamais d'identifiants en clair à l'écran (URL m3u et user Xtream masqués).
+      var detail = s.type === 'm3u' ? redact(s.url) : (s.host + ' · ••••');
       html += '<div class="source-item"><div><div class="src-name">' + esc(s.name || ('Playlist ' + (i + 1))) +
         '</div><div class="src-detail">' + esc(detail) + '</div></div>' +
         '<div class="src-del focusable" data-del="' + i + '">Supprimer</div></div>';
