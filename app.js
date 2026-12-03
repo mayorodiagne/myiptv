@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.3';
+  var VERSION = '1.1.4';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -673,7 +673,7 @@
      continuer à lire de façon fluide si la connexion hoquette, et reprendre
      automatiquement sans fermer le lecteur. hls.js (HLS) et mpegts.js (TS) sont
      utilisés s'ils sont embarqués ; sinon lecture native + watchdog. */
-  var BUFFER_TARGET = 60;       // secondes de buffer visé
+  var BUFFER_TARGET = 30;       // secondes de buffer visé (réduit : évite la saturation mémoire TV)
   var engine = null;            // { destroy: fn }
   var watchdog = null;          // intervalle de surveillance
   var lastT = 0, stalledFor = 0, reconnecting = false, reconnectTries = 0;
@@ -731,8 +731,8 @@
       capLevelToPlayerSize: false,             // ne bride PAS la qualité à la taille du lecteur (plein écran) => 4K possible
       startLevel: -1, autoLevelCapping: -1,    // aucune limite de niveau (meilleure qualité dispo)
       maxBufferLength: BUFFER_TARGET,          // buffer avant visé (s)
-      maxMaxBufferLength: 180,                 // plafond dur
-      backBufferLength: 60,
+      maxMaxBufferLength: 60,                  // plafond dur (réduit)
+      backBufferLength: 30,
       liveSyncDurationCount: 6,                // reste un peu en retrait du direct = marge
       liveMaxLatencyDurationCount: 30,
       manifestLoadingMaxRetry: 10, manifestLoadingRetryDelay: 800, manifestLoadingMaxRetryTimeout: 16000,
@@ -767,10 +767,10 @@
   function engineTs(proxied, rawUrl) {
     var player = window.mpegts.createPlayer(
       { type: 'mpegts', isLive: true, url: proxied },
-      { enableStashBuffer: true, stashInitialSize: 1024 * 1024,      // gros stash = marge réseau
-        liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: BUFFER_TARGET,
-        liveBufferLatencyMinRemain: 1.0, lazyLoad: false, autoCleanupSourceBuffer: true,
-        reuseRedirectedURL: true }
+      { enableStashBuffer: true, stashInitialSize: 256 * 1024,       // stash modéré = marge réseau sans gonfler la mémoire
+        liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 6, liveBufferLatencyMinRemain: 0.8,
+        autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 12, autoCleanupMinBackwardDuration: 6,
+        lazyLoad: false, reuseRedirectedURL: true }
     );
     try {
       player.on(window.mpegts.Events.MEDIA_INFO, function (mi) {
