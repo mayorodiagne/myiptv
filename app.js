@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.7';
+  var VERSION = '1.0.8';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -33,7 +33,8 @@
   function hide(el) { if (el) { el.hidden = true; } }
 
   // ---------- Stockage ----------
-  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn' };
+  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome' };
+  var DEFAULT_WELCOME = 'Diagne Family IPTV';
   function load(k, def) {
     try { var v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); }
     catch (e) { return def; }
@@ -42,9 +43,10 @@
 
   // ---------- État ----------
   var state = {
-    screen: 'browse',     // browse | setup
+    screen: 'browse',     // home | browse | setup
     layer: 'none',        // none | player | ctx | modal
-    tab: 'live',          // live | fav | settings
+    tab: 'live',          // home | live | movies | series | fav | settings
+    account: null,        // infos abonnement Xtream (user_info)
     group: 'Tous',
     setupMode: 'xtream',
     editing: false,
@@ -197,11 +199,12 @@
   }
 
   // ---------- Rendu : menu ----------
-  var TABS = ['live', 'movies', 'series', 'fav', 'settings'];
+  var TABS = ['home', 'live', 'movies', 'series', 'fav', 'settings'];
   function typeOfTab(tab) { return (tab === 'movies' || tab === 'series') ? tab : 'live'; }
   function isTypeTab(tab) { return tab === 'live' || tab === 'movies' || tab === 'series'; }
   function renderMenu() {
     var items = [
+      { tab: 'home', label: 'Accueil' },
       { tab: 'live', label: 'Live TV' },
       { tab: 'movies', label: 'Films' },
       { tab: 'series', label: 'Séries' },
@@ -214,6 +217,159 @@
         '" data-tab="' + items[i].tab + '">' + esc(items[i].label) + '</div>';
     }
     $('menu').innerHTML = html;
+  }
+
+  // ---------- Accueil ----------
+  var MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+  var JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+  function welcomeName() {
+    var w = load(SK.welcome, '');
+    w = w ? String(w).replace(/^\s+|\s+$/g, '') : '';
+    return w || DEFAULT_WELCOME;
+  }
+  function homeDateStr() {
+    var d = new Date();
+    return JOURS[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()] + ' ' + d.getFullYear();
+  }
+
+  function renderHome() {
+    state.screen = 'home';
+    state.tab = 'home';
+    state.editing = false;
+    clearAllFocus();
+    hide($('setup')); hide($('browse')); show($('home'));
+    renderMenu();
+    $('home-name').textContent = welcomeName();
+    $('home-date').textContent = homeDateStr();
+    renderSubCards($('home-sub'), true);
+    renderHomeFav();
+    buildHomeGrid();
+    if (state.grid.length > 1 && state.grid[1].length) { focus(1, 0); }
+    else { focus(0, TABS.indexOf('home')); }
+  }
+
+  function renderHomeFav() {
+    var box = $('home-fav');
+    if (!favorites.length) {
+      box.innerHTML = '';
+      show($('home-empty')); hide($('home-fav-title'));
+      return;
+    }
+    hide($('home-empty')); show($('home-fav-title'));
+    state.view = favorites.slice();
+    var html = '';
+    for (var i = 0; i < favorites.length; i++) {
+      var ch = favorites[i];
+      var initial = (ch.name || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '#';
+      html += '<div class="chan is-fav focusable" data-i="' + i + '">' +
+        '<div class="chan-logo">' + (ch.logo ? '<img src="' + esc(ch.logo) + '" onerror="this.style.display=\'none\'">' : esc(initial)) + '</div>' +
+        '<div class="chan-main"><div class="chan-name">' + esc(ch.name) + '</div>' +
+        '<div class="chan-group">' + esc(ch.group || '') + '</div></div>' +
+        '<div class="chan-fav">&#9829;</div></div>';
+    }
+    box.innerHTML = html;
+  }
+
+  function buildHomeGrid() {
+    var grid = [[].slice.call($('menu').getElementsByClassName('menu-item'))];
+    var rows = groupChannelRows([].slice.call($('home-fav').getElementsByClassName('chan')));
+    for (var i = 0; i < rows.length; i++) { grid.push(rows[i]); }
+    state.grid = grid;
+    state.homeRowStart = 1;
+  }
+
+  function activateHome() {
+    var el = currentEl(); if (!el) { return; }
+    if (state.r === 0) { selectTab(el.getAttribute('data-tab')); return; }
+    if (hasClass(el, 'chan')) {
+      state.view = favorites.slice();
+      openChannel(+el.getAttribute('data-i'));
+    }
+  }
+
+  function scrollHome(el) {
+    if (!el) { return; }
+    var box = $('home');
+    var er = el.getBoundingClientRect(), br = box.getBoundingClientRect();
+    var margin = br.height * 0.18;
+    if (er.bottom > br.bottom - margin) { box.scrollTop += (er.bottom - (br.bottom - margin)); }
+    else if (er.top < br.top + margin) { box.scrollTop -= ((br.top + margin) - er.top); }
+  }
+
+  // ---------- Infos abonnement (Xtream player_api.php) ----------
+  // On dérive les identifiants Xtream depuis une source Xtream OU depuis une URL
+  // M3U get.php (username/password dans l'URL), puis on interroge player_api.php.
+  function xtreamCredsFromM3U(url) {
+    var origin = /^(https?:\/\/[^\/]+)/i.exec(url || '');
+    var u = /[?&]username=([^&]+)/i.exec(url || '');
+    var p = /[?&]password=([^&]+)/i.exec(url || '');
+    if (origin && u && p) { return { host: origin[1], user: decodeURIComponent(u[1]), pass: decodeURIComponent(p[1]) }; }
+    return null;
+  }
+  function accountCreds(src) {
+    if (!src) { return null; }
+    if (src.type === 'xtream') {
+      var host = src.host.replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(host)) { host = 'http://' + host; }
+      return { host: host, user: src.user, pass: src.pass };
+    }
+    return xtreamCredsFromM3U(src.url);
+  }
+  function loadAccountInfo() {
+    state.account = null;
+    var creds = null;
+    for (var i = 0; i < sources.length && !creds; i++) { creds = accountCreds(sources[i]); }
+    if (!creds) { return; }
+    var api = creds.host + '/player_api.php?username=' + encodeURIComponent(creds.user) + '&password=' + encodeURIComponent(creds.pass);
+    xhrText(proxyM3U(api), function (err, text) {
+      if (err) { return; }
+      var data; try { data = JSON.parse(text); } catch (e) { return; }
+      if (data && data.user_info) {
+        state.account = data.user_info;
+        if (state.screen === 'home') { renderSubCards($('home-sub'), true); }
+        if (state.screen === 'setup') { renderSubBox(); }
+      }
+    });
+  }
+  function fmtUnixDate(unix) {
+    var n = parseInt(unix, 10);
+    if (!n || isNaN(n)) { return null; }
+    var d = new Date(n * 1000);
+    return d.getDate() + ' ' + MOIS[d.getMonth()] + ' ' + d.getFullYear();
+  }
+  function daysLeft(unix) {
+    var n = parseInt(unix, 10); if (!n || isNaN(n)) { return null; }
+    return Math.ceil((n * 1000 - Date.now()) / 86400000);
+  }
+  function subCardHtml(k, v, cls) {
+    return '<div class="sub-card' + (cls ? ' ' + cls : '') + '"><div class="sub-k">' + esc(k) + '</div><div class="sub-v">' + esc(v) + '</div></div>';
+  }
+  function renderSubCards(box, withNote) {
+    if (!box) { return; }
+    var a = state.account;
+    if (!a) {
+      box.innerHTML = withNote ? '<div class="home-sub-note">Infos d’abonnement indisponibles pour cette playlist (compte Xtream requis).</div>' : '';
+      return;
+    }
+    var cards = [], active = /active/i.test(a.status || '');
+    cards.push(subCardHtml('Statut', active ? 'Actif' : (a.status || 'Inconnu'), active ? 'ok' : 'bad'));
+    var exp = fmtUnixDate(a.exp_date), dl = daysLeft(a.exp_date);
+    if (exp == null) { cards.push(subCardHtml('Expiration', 'Illimité', 'ok')); }
+    else {
+      var cls = dl == null ? '' : (dl <= 0 ? 'bad' : (dl <= 7 ? 'warn' : 'ok'));
+      cards.push(subCardHtml('Expire le', exp, cls));
+      if (dl != null) { cards.push(subCardHtml('Jours restants', dl <= 0 ? 'Expiré' : (dl + ' j'), cls)); }
+    }
+    if (a.max_connections != null) { cards.push(subCardHtml('Connexions', (a.active_cons != null ? a.active_cons : '0') + ' / ' + a.max_connections, 'ok')); }
+    if (a.is_trial === '1' || a.is_trial === 1) { cards.push(subCardHtml('Type', 'Essai', 'warn')); }
+    box.innerHTML = cards.join('');
+  }
+  function renderSubBox() {
+    var box = $('sub-box');
+    if (!box) { return; }
+    if (!state.account) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="sub-box-title">Mon abonnement</div><div class="home-sub" id="sub-box-cards"></div>';
+    renderSubCards($('sub-box-cards'), false);
   }
 
   // ---------- Rendu : groupes ----------
@@ -311,6 +467,7 @@
   function scrollIntoView() {
     var el = currentEl();
     if (state.screen === 'setup') { scrollSetup(el); return; }
+    if (state.screen === 'home') { scrollHome(el); return; }
     if (state.screen !== 'browse') { return; }
     if (el && hasClass(el, 'group-chip')) { scrollGroupbar(el); return; }
     if (!el || !hasClass(el, 'chan')) { setTransform($('channels'), 'translateY(0)'); return; }
@@ -379,6 +536,7 @@
     var changedType = isTypeTab(tab) && typeOfTab(tab) !== typeOfTab(state.tab);
     state.editing = false;
     state.tab = tab;
+    if (tab === 'home') { renderHome(); return; }
     if (tab === 'settings') { openSetup('manage'); return; }
     // Les catégories diffèrent par type : on repart sur « Tous » en changeant de type.
     if (changedType) { state.group = 'Tous'; }
@@ -659,7 +817,8 @@
     $('player').setAttribute('aria-hidden', 'true');
     closeCtx(true);
     state.layer = 'none';
-    // refléter un éventuel changement de favori dans la liste
+    // refléter un éventuel changement de favori dans l'écran d'où on vient
+    if (state.screen === 'home') { renderHome(); return; }
     renderChannels(); buildBrowseGrid();
     var el = currentEl(); if (el) { addClass(el, 'focused'); }
   }
@@ -771,6 +930,8 @@
     setSetupMode('xtream');
     renderSources();
     renderQuality();
+    renderSubBox();
+    if ($('home-name-input')) { $('home-name-input').value = load(SK.welcome, '') || ''; }
     $('setup-msg').textContent = '';
     buildSetupGrid();
     // focus premier segment
@@ -811,6 +972,7 @@
     if (!$('setup-cancel').hidden) { actions.push($('setup-cancel')); }
     grid.push(actions);
     grid.push([].slice.call($('quality-mode').getElementsByClassName('seg-item')));
+    if ($('home-name-input')) { grid.push([$('home-name-input')]); }
     var dels = [].slice.call($('sources-list').getElementsByClassName('src-del'));
     for (var k = 0; k < dels.length; k++) { grid.push([dels[k]]); }
     state.grid = grid;
@@ -825,6 +987,10 @@
     state.editing = false;
     removeClass(input, 'editing');
     try { input.blur(); } catch (e) {}
+    if (input && input.id === 'home-name-input') {
+      save(SK.welcome, (input.value || '').replace(/^\s+|\s+$/g, ''));
+      toast('Nom d’accueil enregistré');
+    }
   }
 
   function testNoMac() {
@@ -914,7 +1080,8 @@
       var ids = ['x-name', 'x-host', 'x-user', 'x-pass', 'm-name', 'm-url'];
       for (var i = 0; i < ids.length; i++) { if ($(ids[i])) { $(ids[i]).value = ''; } }
       setMsg(chans.length + ' chaînes trouvées. Playlist ajoutée ✓', 'ok');
-      loadAllChannels(function () { state.tab = 'live'; state.group = 'Tous'; selectTab('live'); });
+      loadAccountInfo();
+      loadAllChannels(function () { state.group = 'Tous'; selectTab('home'); });
     });
   }
 
@@ -985,6 +1152,14 @@
       else if (is(k, KEY.OK)) { activateSetup(); }
       else if (is(k, KEY.BACK)) { if (!$('setup-cancel').hidden) { cancelSetup(); } }
       else { handled = false; }
+    } else if (state.screen === 'home') {
+      if (is(k, KEY.LEFT)) { move(0, -1); }
+      else if (is(k, KEY.RIGHT)) { move(0, 1); }
+      else if (is(k, KEY.UP)) { move(-1, 0); }
+      else if (is(k, KEY.DOWN)) { move(1, 0); }
+      else if (is(k, KEY.OK)) { activateHome(); }
+      else if (is(k, KEY.BACK)) { try { window.close(); } catch (e) {} }
+      else { handled = false; }
     } else { // browse
       if (is(k, KEY.LEFT)) { move(0, -1); }
       else if (is(k, KEY.RIGHT)) { move(0, 1); }
@@ -1052,7 +1227,8 @@
     if (!sources.length) {
       openSetup('add');
     } else {
-      loadAllChannels(function () { selectTab('live'); });
+      loadAllChannels(function () { selectTab('home'); });
+      loadAccountInfo();
     }
   }
 
@@ -1072,7 +1248,10 @@
       };
     },
     diagnostics: diagnostics,
-    _parse: parseM3U
+    account: function () { return state.account; },
+    _parse: parseM3U,
+    _credsFromM3U: xtreamCredsFromM3U,
+    _setAccount: function (u) { state.account = u; if (state.screen === 'home') { renderSubCards($('home-sub'), true); } if (state.screen === 'setup') { renderSubBox(); } }
   };
 
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', init); } else { init(); }

@@ -206,3 +206,40 @@ html, body {
   padding: 1.6rem 3.2rem; border-radius: 1rem; background: rgba(20,20,26,.95);
   font-size: 2.4rem; font-weight: 600; box-shadow: 0 1rem 3rem rgba(0,0,0,.6);
 }
+
+/* ---------- Accueil ---------- */
+.home {
+  position: absolute; top: 11rem; left: 0; right: 0; bottom: 0; overflow-y: auto; overflow-x: hidden;
+  padding: 0 6rem 6rem;
+}
+.home-hero {
+  padding: 3rem 0 2.4rem; border-bottom: .2rem solid rgba(255,255,255,.07); margin-bottom: 2.8rem;
+}
+.home-welcome { font-size: 2.6rem; color: #b3b3b3; font-weight: 600; }
+.home-name {
+  font-size: 5.6rem; font-weight: 800; line-height: 1.05; margin-top: .4rem;
+  background: linear-gradient(90deg,#ff2a36,#ff7a54); -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: #ff2a36;
+}
+.home-date { font-size: 2.2rem; color: #9a9aa2; margin-top: .8rem; text-transform: capitalize; }
+
+.home-sub { display: flex; flex-wrap: wrap; gap: 1.6rem; margin-bottom: 3rem; }
+.sub-card {
+  min-width: 22rem; padding: 1.8rem 2.4rem; border-radius: 1.4rem;
+  background: linear-gradient(180deg,#1b1b24,#141019); border: .2rem solid rgba(255,255,255,.06);
+}
+.sub-card .sub-k { font-size: 1.8rem; color: #9a9aa2; font-weight: 600; }
+.sub-card .sub-v { font-size: 2.8rem; color: #fff; font-weight: 800; margin-top: .5rem; }
+.sub-card.ok .sub-v { color: #4ade80; }
+.sub-card.warn .sub-v { color: #fbbf24; }
+.sub-card.bad .sub-v { color: #ff6b6b; }
+.home-sub-note { font-size: 2rem; color: #8c8c8c; width: 100%; }
+
+.home-section-title { font-size: 3rem; font-weight: 800; margin: 0 0 1.8rem; }
+.home-fav { display: flex; flex-wrap: wrap; align-content: flex-start; }
+.home-empty { font-size: 2.4rem; color: #8c8c8c; max-width: 90rem; line-height: 1.4; }
+
+/* Infos abonnement dans les Réglages */
+.sub-box { margin-top: 3.2rem; }
+.sub-box .sub-box-title { font-size: 2.2rem; font-weight: 700; margin-bottom: 1.2rem; }
+.sub-box .home-sub { margin-bottom: 0; }

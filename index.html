@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My IPTV</title>
 <link rel="icon" href="img/icon-400.png">
-<link rel="stylesheet" href="app.css?v=1.0.7">
+<link rel="stylesheet" href="app.css?v=1.0.8">
 </head>
 <body>
 <div id="app">
@@ -32,6 +32,19 @@
       <div class="version" id="version">v0.0.0</div>
     </div>
   </header>
+
+  <!-- ---------- Accueil ---------- -->
+  <section class="home" id="home" hidden>
+    <div class="home-hero">
+      <div class="home-welcome">Bienvenue</div>
+      <div class="home-name" id="home-name">Diagne Family IPTV</div>
+      <div class="home-date" id="home-date"></div>
+    </div>
+    <div class="home-sub" id="home-sub"><!-- infos abonnement --></div>
+    <div class="home-section-title" id="home-fav-title">Mes favoris</div>
+    <div class="home-fav" id="home-fav"><!-- cartes favoris --></div>
+    <div class="home-empty" id="home-empty" hidden>Aucun favori pour l’instant. Pendant la lecture d’une chaîne, ouvre le menu (OK) puis ❤ pour l’ajouter ici.</div>
+  </section>
 
   <!-- ---------- Navigation chaînes ---------- -->
   <main class="browse" id="browse">
@@ -85,6 +98,13 @@
         <div class="quality-hint">Max = décodage matériel de la TV (meilleur pour la 4K/HEVC). Auto = plus fluide sur connexion instable.</div>
       </div>
 
+      <div class="quality-box" id="perso-box">
+        <div class="quality-label">Nom d’accueil</div>
+        <label class="field"><input class="focusable inp" id="home-name-input" type="text" placeholder="Diagne Family IPTV" autocomplete="off"></label>
+        <div class="quality-hint">Affiché sur la page d’accueil : « Bienvenue — … ».</div>
+      </div>
+
+      <div class="sub-box" id="sub-box"><!-- infos abonnement --></div>
 
       <div class="sources" id="sources-list"><!-- playlists enregistrées --></div>
       <div class="setup-msg" id="setup-msg"></div>
@@ -145,6 +165,6 @@
 <!-- Moteurs de lecture résilients (embarqués localement). Absents = repli natif. -->
 <script src="vendor/hls.min.js" onerror="window.__noHls=1"></script>
 <script src="vendor/mpegts.min.js" onerror="window.__noMpegts=1"></script>
-<script src="app.js?v=1.0.7"></script>
+<script src="app.js?v=1.0.8"></script>
 </body>
 </html>
