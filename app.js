@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.9';
+  var VERSION = '1.1.0';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -542,7 +542,7 @@
     if (changedType) { state.group = 'Tous'; }
     state.screen = 'browse';
     clearAllFocus();
-    hide($('setup')); show($('browse'));
+    hide($('home')); hide($('setup')); show($('browse'));
     renderMenu(); renderGroups(); renderChannels(); buildBrowseGrid();
     // focus : première carte si possible, sinon menu
     if (state.grid.length > state.chanRowStart && state.grid[state.chanRowStart].length) {
@@ -923,7 +923,7 @@
     state.screen = 'setup';
     state.editing = false;
     state.setupMode = 'xtream';
-    show($('setup')); hide($('browse'));
+    show($('setup')); hide($('browse')); hide($('home'));
     var manage = (mode === 'manage');
     $('setup-title').textContent = manage ? 'Playlists & réglages' : 'Ajouter une playlist';
     if (sources.length) { show($('setup-cancel')); } else { hide($('setup-cancel')); }
