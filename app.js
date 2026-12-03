@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.6';
+  var VERSION = '1.0.7';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -106,11 +106,12 @@
     return host + '/get.php?username=' + encodeURIComponent(src.user) +
       '&password=' + encodeURIComponent(src.pass) + '&type=m3u_plus&output=ts';
   }
-  // Connexion : 'direct' = la TV va chercher playlist et flux elle-même (sans
-  // serveur/proxy, app hébergeable n'importe où) ; 'proxy' = via le Mac.
-  function connPref() { return load(SK.conn, 'direct'); }
-  function proxyM3U(url) { return connPref() === 'direct' ? url : '/api/m3u?u=' + encodeURIComponent(url); }
-  function proxyStream(url) { return connPref() === 'direct' ? url : '/api/stream?u=' + encodeURIComponent(url); }
+  // La playlist passe par un petit worker Cloudflare (https + CORS) car la webview
+  // refuse de télécharger des DONNÉES http depuis une page https. Les FLUX vidéo,
+  // eux, sont lus en direct (la vidéo http est autorisée sur une page https).
+  var WORKER = 'https://myiptv-proxy.mayoro.workers.dev';
+  function proxyM3U(url) { return WORKER + '/?u=' + encodeURIComponent(url); }
+  function proxyStream(url) { return url; }
 
   function xhrText(url, cb) {
     var x = new XMLHttpRequest();
@@ -126,15 +127,8 @@
   }
 
   // ---------- Chargement des chaînes ----------
-  // Récupère la playlist en direct ; si ça échoue en mode direct, repli sur le proxy.
   function fetchPlaylist(src, cb) {
-    var raw = sourceToUrl(src);
-    xhrText(proxyM3U(raw), function (err, text) {
-      if (!err) { return cb(null, text); }
-      if (connPref() === 'direct') {
-        xhrText('/api/m3u?u=' + encodeURIComponent(raw), function (err2, text2) { cb(err2, text2); });
-      } else { cb(err, null); }
-    });
+    xhrText(proxyM3U(sourceToUrl(src)), cb);
   }
 
   function loadAllChannels(done) {
@@ -777,7 +771,6 @@
     setSetupMode('xtream');
     renderSources();
     renderQuality();
-    renderConn();
     $('setup-msg').textContent = '';
     buildSetupGrid();
     // focus premier segment
@@ -818,8 +811,6 @@
     if (!$('setup-cancel').hidden) { actions.push($('setup-cancel')); }
     grid.push(actions);
     grid.push([].slice.call($('quality-mode').getElementsByClassName('seg-item')));
-    grid.push([].slice.call($('conn-mode').getElementsByClassName('seg-item')));
-    grid.push([$('test-nomac')]);
     var dels = [].slice.call($('sources-list').getElementsByClassName('src-del'));
     for (var k = 0; k < dels.length; k++) { grid.push([dels[k]]); }
     state.grid = grid;

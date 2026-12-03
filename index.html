@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My IPTV</title>
 <link rel="icon" href="img/icon-400.png">
-<link rel="stylesheet" href="app.css?v=1.0.6">
+<link rel="stylesheet" href="app.css?v=1.0.7">
 </head>
 <body>
 <div id="app">
@@ -85,20 +85,6 @@
         <div class="quality-hint">Max = décodage matériel de la TV (meilleur pour la 4K/HEVC). Auto = plus fluide sur connexion instable.</div>
       </div>
 
-      <div class="quality-box">
-        <div class="quality-label">Connexion</div>
-        <div class="seg" id="conn-mode">
-          <div class="seg-item focusable" data-c="direct">Directe · sans Mac</div>
-          <div class="seg-item focusable" data-c="proxy">Via le Mac</div>
-        </div>
-        <div class="quality-hint">Directe = la TV charge tout elle-même (aucun serveur requis). Via le Mac = passe par le proxy (utile si ton fournisseur bloque l'accès direct).</div>
-      </div>
-
-      <div class="quality-box">
-        <div class="quality-label">Test « sans Mac »</div>
-        <div class="btn focusable" id="test-nomac"><span class="btn-icon">&#128300;</span> Tester la lecture directe</div>
-        <div class="quality-hint">Lit une chaîne sans passer par le Mac. Si l'image s'affiche, on pourra héberger l'app ailleurs et éteindre le Mac.</div>
-      </div>
 
       <div class="sources" id="sources-list"><!-- playlists enregistrées --></div>
       <div class="setup-msg" id="setup-msg"></div>
@@ -159,6 +145,6 @@
 <!-- Moteurs de lecture résilients (embarqués localement). Absents = repli natif. -->
 <script src="vendor/hls.min.js" onerror="window.__noHls=1"></script>
 <script src="vendor/mpegts.min.js" onerror="window.__noMpegts=1"></script>
-<script src="app.js?v=1.0.6"></script>
+<script src="app.js?v=1.0.7"></script>
 </body>
 </html>
