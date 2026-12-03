@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My IPTV</title>
+<link rel="icon" href="img/icon-400.png">
+<link rel="stylesheet" href="app.css?v=1.0.6">
+</head>
+<body>
+<div id="app">
+
+  <!-- ---------- Barre du haut ---------- -->
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <svg class="brand-logo" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="My IPTV">
+        <defs>
+          <linearGradient id="myiptv-logo-g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ff2a36"/><stop offset="1" stop-color="#a3000b"/>
+          </linearGradient>
+        </defs>
+        <path d="M42 14 L60 32 L78 14" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="8" y="30" width="104" height="80" rx="20" fill="url(#myiptv-logo-g)"/>
+        <rect x="8" y="30" width="104" height="80" rx="20" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="2"/>
+        <path d="M50 50 L80 70 L50 90 Z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+      </svg>
+      <span class="brand-name">MY<span class="accent">IPTV</span></span>
+    </div>
+    <nav class="menu" id="menu"><!-- onglets injectés --></nav>
+    <div class="status">
+      <div class="clock" id="clock">--:--</div>
+      <div class="version" id="version">v0.0.0</div>
+    </div>
+  </header>
+
+  <!-- ---------- Navigation chaînes ---------- -->
+  <main class="browse" id="browse">
+    <div class="groupbar" id="groupbar"><!-- groupes injectés --></div>
+    <div class="channels-wrap">
+      <div class="channels" id="channels"><!-- cartes chaînes injectées --></div>
+      <div class="empty" id="empty-channels" hidden>Aucune chaîne ici.</div>
+    </div>
+  </main>
+
+  <!-- ---------- Écran de configuration / réglages ---------- -->
+  <section class="setup" id="setup" hidden>
+    <div class="setup-box">
+      <h1 class="setup-title" id="setup-title">Ajouter une playlist</h1>
+      <p class="setup-sub">Entre un abonnement Xtream Codes, ou l’URL complète d’une playlist M3U.</p>
+
+      <div class="seg" id="setup-mode">
+        <div class="seg-item focusable" data-mode="xtream">Xtream Codes</div>
+        <div class="seg-item focusable" data-mode="m3u">URL M3U</div>
+      </div>
+
+      <div class="fields" id="fields-xtream">
+        <label class="field"><span>Nom (optionnel)</span>
+          <input class="focusable inp" id="x-name" type="text" placeholder="Mon abonnement" autocomplete="off"></label>
+        <label class="field"><span>Serveur (http://hôte:port)</span>
+          <input class="focusable inp" id="x-host" type="text" placeholder="http://exemple.com:8080" autocomplete="off"></label>
+        <label class="field"><span>Identifiant</span>
+          <input class="focusable inp" id="x-user" type="text" placeholder="login" autocomplete="off"></label>
+        <label class="field"><span>Mot de passe</span>
+          <input class="focusable inp" id="x-pass" type="text" placeholder="mot de passe" autocomplete="off"></label>
+      </div>
+
+      <div class="fields" id="fields-m3u" hidden>
+        <label class="field"><span>Nom (optionnel)</span>
+          <input class="focusable inp" id="m-name" type="text" placeholder="Ma playlist" autocomplete="off"></label>
+        <label class="field"><span>URL M3U complète</span>
+          <input class="focusable inp" id="m-url" type="text" placeholder="http://exemple.com/get.php?username=…&password=…&type=m3u_plus" autocomplete="off"></label>
+      </div>
+
+      <div class="setup-actions">
+        <div class="btn btn-primary focusable" id="setup-save"><span class="btn-icon">&#10003;</span> Valider</div>
+        <div class="btn focusable" id="setup-cancel" hidden>Annuler</div>
+      </div>
+
+      <div class="quality-box" id="quality-box">
+        <div class="quality-label">Qualité de lecture</div>
+        <div class="seg" id="quality-mode">
+          <div class="seg-item focusable" data-q="auto">Auto · fluide</div>
+          <div class="seg-item focusable" data-q="max">Max · 4K (natif)</div>
+        </div>
+        <div class="quality-hint">Max = décodage matériel de la TV (meilleur pour la 4K/HEVC). Auto = plus fluide sur connexion instable.</div>
+      </div>
+
+      <div class="quality-box">
+        <div class="quality-label">Connexion</div>
+        <div class="seg" id="conn-mode">
+          <div class="seg-item focusable" data-c="direct">Directe · sans Mac</div>
+          <div class="seg-item focusable" data-c="proxy">Via le Mac</div>
+        </div>
+        <div class="quality-hint">Directe = la TV charge tout elle-même (aucun serveur requis). Via le Mac = passe par le proxy (utile si ton fournisseur bloque l'accès direct).</div>
+      </div>
+
+      <div class="quality-box">
+        <div class="quality-label">Test « sans Mac »</div>
+        <div class="btn focusable" id="test-nomac"><span class="btn-icon">&#128300;</span> Tester la lecture directe</div>
+        <div class="quality-hint">Lit une chaîne sans passer par le Mac. Si l'image s'affiche, on pourra héberger l'app ailleurs et éteindre le Mac.</div>
+      </div>
+
+      <div class="sources" id="sources-list"><!-- playlists enregistrées --></div>
+      <div class="setup-msg" id="setup-msg"></div>
+    </div>
+  </section>
+
+  <!-- ---------- Lecteur ---------- -->
+  <div class="player" id="player" aria-hidden="true">
+    <video id="video" playsinline webkit-playsinline preload="auto"></video>
+
+    <div class="player-spin" id="player-spin"><div class="spinner"></div><div class="player-spin-text" id="player-spin-text">Chargement du flux…</div></div>
+
+    <div class="player-ui" id="player-ui">
+      <div class="player-top">
+        <div class="player-title" id="player-title">—</div>
+        <div class="player-state" id="player-state">Chargement…</div>
+      </div>
+      <div class="player-bottom">
+        <div class="player-nowfav" id="player-nowfav"></div>
+        <div class="player-meta">
+          <span id="player-time">00:00</span>
+          <span id="player-stats"></span>
+        </div>
+        <div class="player-hint">OK : menu · ◀▶ : chaîne · Retour : quitter</div>
+      </div>
+    </div>
+
+    <!-- menu contextuel pendant la lecture -->
+    <div class="ctx" id="ctx" hidden>
+      <div class="ctx-row" id="ctx-row">
+        <div class="ctx-btn focusable" data-act="prev"><span class="ctx-ic">&#9664;</span><span>Précédente</span></div>
+        <div class="ctx-btn focusable" data-act="next"><span class="ctx-ic">&#9654;</span><span>Suivante</span></div>
+        <div class="ctx-btn focusable" data-act="fav" id="ctx-fav"><span class="ctx-ic heart">&#9825;</span><span id="ctx-fav-label">Favori</span></div>
+        <div class="ctx-btn focusable" data-act="info"><span class="ctx-ic">&#8505;</span><span>Infos</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ---------- Modale (infos / diagnostic) ---------- -->
+  <div class="modal" id="modal" aria-hidden="true">
+    <div class="modal-box">
+      <h2 id="modal-title">Infos</h2>
+      <pre id="modal-body"></pre>
+      <div class="btn btn-primary focusable" id="modal-close">Fermer</div>
+    </div>
+  </div>
+
+  <!-- overlay de chargement -->
+  <div class="loading" id="loading" hidden>
+    <div class="spinner"></div>
+    <div class="loading-text" id="loading-text">Chargement de la playlist…</div>
+  </div>
+
+  <!-- petit toast -->
+  <div class="toast" id="toast" hidden></div>
+
+</div>
+<!-- Moteurs de lecture résilients (embarqués localement). Absents = repli natif. -->
+<script src="vendor/hls.min.js" onerror="window.__noHls=1"></script>
+<script src="vendor/mpegts.min.js" onerror="window.__noMpegts=1"></script>
+<script src="app.js?v=1.0.6"></script>
+</body>
+</html>

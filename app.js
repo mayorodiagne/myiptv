@@ -1,0 +1,1088 @@
+/* My IPTV — client IPTV pour VIDAA. ES5 (navigateurs TV). Aucune dépendance.
+   Playlists Xtream/M3U, favoris, lecteur + menu contextuel. Stockage localStorage.
+   Les flux et la playlist passent par le proxy du Mac (/api/m3u, /api/stream)
+   pour contourner CORS et le contenu mixte http/https. */
+(function () {
+  'use strict';
+
+  var VERSION = '1.0.6';
+
+  var KEY = {
+    LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
+    OK: [13], SPACE: [32],
+    BACK: [8, 27, 461, 10009, 166],
+    PLAYPAUSE: [415, 19, 10252, 179],
+    STOP: [413, 178],
+    FF: [417, 228], RW: [412, 227],
+    RED: [403], GREEN: [404], YELLOW: [405], BLUE: [406]
+  };
+  var KEY_NAMES = {
+    ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13,
+    Backspace: 8, Escape: 27, GoBack: 461, BrowserBack: 166, MediaPlayPause: 179
+  };
+  function is(code, list) { return list.indexOf(code) !== -1; }
+
+  // ---------- DOM ----------
+  function $(id) { return document.getElementById(id); }
+  function hasClass(el, c) { return el && (' ' + el.className + ' ').indexOf(' ' + c + ' ') !== -1; }
+  function addClass(el, c) { if (el && !hasClass(el, c)) { el.className = (el.className + ' ' + c).replace(/^\s+/, ''); } }
+  function removeClass(el, c) { if (el) { el.className = (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); } }
+  function setTransform(el, v) { if (el) { el.style.webkitTransform = v; el.style.transform = v; } }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function show(el) { if (el) { el.hidden = false; } }
+  function hide(el) { if (el) { el.hidden = true; } }
+
+  // ---------- Stockage ----------
+  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn' };
+  function load(k, def) {
+    try { var v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); }
+    catch (e) { return def; }
+  }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+  // ---------- État ----------
+  var state = {
+    screen: 'browse',     // browse | setup
+    layer: 'none',        // none | player | ctx | modal
+    tab: 'live',          // live | fav | settings
+    group: 'Tous',
+    setupMode: 'xtream',
+    editing: false,
+    grid: [], r: 0, c: 0, lastCol: {},
+    channels: [],         // toutes les chaînes chargées
+    groups: [],           // noms de groupes
+    view: [],             // chaînes affichées (filtrées) = base préc/suiv
+    playIndex: -1
+  };
+  var sources = load(SK.sources, []);
+  var favorites = load(SK.favorites, []);   // tableau d'objets chaîne (id = url)
+
+  function favIndex(url) {
+    for (var i = 0; i < favorites.length; i++) { if (favorites[i].url === url) { return i; } }
+    return -1;
+  }
+  function isFav(url) { return favIndex(url) !== -1; }
+
+  // ---------- Parsing playlist ----------
+  // Regex précompilées (la playlist peut contenir des dizaines de milliers de
+  // lignes : recompiler une regex par champ et par ligne serait trop lent).
+  var RE_LOGO = /tvg-logo="([^"]*)"/i, RE_GROUP = /group-title="([^"]*)"/i, RE_ID = /tvg-id="([^"]*)"/i;
+  function m1(re, line) { var m = re.exec(line); return m ? m[1] : ''; }
+  function parseM3U(text) {
+    var out = [], lines = text.split(/\r?\n/), cur = null, n = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (line.indexOf('#EXTINF') === 0) {
+        var comma = line.indexOf(',');
+        var name = comma >= 0 ? line.slice(comma + 1).trim() : 'Chaîne';
+        cur = {
+          name: name || 'Chaîne',
+          logo: m1(RE_LOGO, line),
+          group: m1(RE_GROUP, line) || 'Divers',
+          id: m1(RE_ID, line)
+        };
+      } else if (line && line.charAt(0) !== '#') {
+        var url = line.trim();
+        if (!url) { continue; }
+        if (!cur) { cur = { name: 'Chaîne', logo: '', group: 'Divers', id: '' }; }
+        cur.url = url;
+        if (!cur.id) { cur.id = url; }
+        cur.num = ++n;
+        var low = url.toLowerCase();
+        cur.ptype = (low.indexOf('/series/') !== -1) ? 'series'
+                  : ((low.indexOf('/movie/') !== -1 || low.indexOf('/movies/') !== -1) ? 'movies' : 'live');
+        out.push(cur);
+        cur = null;
+      }
+    }
+    return out;
+  }
+
+  function sourceToUrl(src) {
+    if (src.type === 'm3u') { return src.url; }
+    // Xtream : construit l'URL get.php m3u_plus
+    var host = src.host.replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(host)) { host = 'http://' + host; }
+    return host + '/get.php?username=' + encodeURIComponent(src.user) +
+      '&password=' + encodeURIComponent(src.pass) + '&type=m3u_plus&output=ts';
+  }
+  // Connexion : 'direct' = la TV va chercher playlist et flux elle-même (sans
+  // serveur/proxy, app hébergeable n'importe où) ; 'proxy' = via le Mac.
+  function connPref() { return load(SK.conn, 'direct'); }
+  function proxyM3U(url) { return connPref() === 'direct' ? url : '/api/m3u?u=' + encodeURIComponent(url); }
+  function proxyStream(url) { return connPref() === 'direct' ? url : '/api/stream?u=' + encodeURIComponent(url); }
+
+  function xhrText(url, cb) {
+    var x = new XMLHttpRequest();
+    x.open('GET', url, true);
+    x.onreadystatechange = function () {
+      if (x.readyState === 4) {
+        if (x.status >= 200 && x.status < 300) { cb(null, x.responseText); }
+        else { cb(new Error('HTTP ' + x.status + (x.responseText ? ' — ' + x.responseText.slice(0, 120) : '')), null); }
+      }
+    };
+    x.onerror = function () { cb(new Error('réseau'), null); };
+    try { x.send(); } catch (e) { cb(e, null); }
+  }
+
+  // ---------- Chargement des chaînes ----------
+  // Récupère la playlist en direct ; si ça échoue en mode direct, repli sur le proxy.
+  function fetchPlaylist(src, cb) {
+    var raw = sourceToUrl(src);
+    xhrText(proxyM3U(raw), function (err, text) {
+      if (!err) { return cb(null, text); }
+      if (connPref() === 'direct') {
+        xhrText('/api/m3u?u=' + encodeURIComponent(raw), function (err2, text2) { cb(err2, text2); });
+      } else { cb(err, null); }
+    });
+  }
+
+  function loadAllChannels(done) {
+    if (!sources.length) { state.channels = []; rebuildGroups(); if (done) { done(); } return; }
+    showLoading('Chargement de la playlist…');
+    var all = [], pending = sources.length, hadError = null;
+    for (var i = 0; i < sources.length; i++) {
+      (function (src) {
+        fetchPlaylist(src, function (err, text) {
+          if (err) { hadError = err; }
+          else {
+            var chans = parseM3U(text);
+            for (var j = 0; j < chans.length; j++) { chans[j].src = src.name || 'Playlist'; all.push(chans[j]); }
+          }
+          if (--pending === 0) {
+            state.channels = all;
+            rebuildGroups();
+            hideLoading();
+            if (hadError && !all.length) { toast('Erreur playlist : ' + hadError.message); }
+            else if (hadError) { toast('Une playlist n’a pas pu être chargée'); }
+            if (done) { done(); }
+          }
+        });
+      })(sources[i]);
+    }
+  }
+
+  function rebuildGroups() {
+    var by = { live: {}, movies: {}, series: {} };
+    for (var i = 0; i < state.channels.length; i++) {
+      var c = state.channels[i], t = c.ptype || 'live', g = c.group || 'Divers';
+      if (!by[t]) { by[t] = {}; }
+      by[t][g] = (by[t][g] || 0) + 1;
+    }
+    state.groupsByType = {};
+    state.typeCount = {};
+    for (var tt in by) {
+      if (!by.hasOwnProperty(tt)) { continue; }
+      var arr = [], total = 0;
+      for (var gg in by[tt]) { if (by[tt].hasOwnProperty(gg)) { arr.push(gg); total += by[tt][gg]; } }
+      arr.sort();
+      state.groupsByType[tt] = arr;
+      state.typeCount[tt] = total;
+    }
+    state.groups = state.groupsByType[typeOfTab(state.tab)] || [];
+  }
+
+  // ---------- Filtrage affiché ----------
+  var VIEW_CAP = 400;
+  function computeView() {
+    var list, i;
+    if (state.tab === 'fav') {
+      list = favorites.slice();
+    } else {
+      var t = typeOfTab(state.tab);
+      list = [];
+      for (i = 0; i < state.channels.length; i++) {
+        var c = state.channels[i];
+        if ((c.ptype || 'live') !== t) { continue; }
+        if (state.group === 'Tous' || c.group === state.group) { list.push(c); }
+      }
+    }
+    state.viewFull = list;
+    state.view = list.length > VIEW_CAP ? list.slice(0, VIEW_CAP) : list;
+    return state.view;
+  }
+
+  // ---------- Rendu : menu ----------
+  var TABS = ['live', 'movies', 'series', 'fav', 'settings'];
+  function typeOfTab(tab) { return (tab === 'movies' || tab === 'series') ? tab : 'live'; }
+  function isTypeTab(tab) { return tab === 'live' || tab === 'movies' || tab === 'series'; }
+  function renderMenu() {
+    var items = [
+      { tab: 'live', label: 'Live TV' },
+      { tab: 'movies', label: 'Films' },
+      { tab: 'series', label: 'Séries' },
+      { tab: 'fav', label: 'Favoris' },
+      { tab: 'settings', label: 'Réglages' }
+    ];
+    var html = '';
+    for (var i = 0; i < items.length; i++) {
+      html += '<div class="menu-item focusable' + (items[i].tab === state.tab ? ' active' : '') +
+        '" data-tab="' + items[i].tab + '">' + esc(items[i].label) + '</div>';
+    }
+    $('menu').innerHTML = html;
+  }
+
+  // ---------- Rendu : groupes ----------
+  function renderGroups() {
+    if (!isTypeTab(state.tab)) { $('groupbar').innerHTML = ''; return; }
+    state.groups = (state.groupsByType && state.groupsByType[typeOfTab(state.tab)]) || [];
+    var gs = ['Tous'].concat(state.groups);
+    var html = '';
+    for (var i = 0; i < gs.length; i++) {
+      html += '<div class="group-chip focusable' + (gs[i] === state.group ? ' active' : '') +
+        '" data-group="' + esc(gs[i]) + '">' + esc(gs[i]) + '</div>';
+    }
+    $('groupbar').innerHTML = '<div class="group-track" id="group-track">' + html + '</div>';
+    state.gbX = 0;
+  }
+
+  // ---------- Rendu : chaînes ----------
+  function renderChannels() {
+    var list = computeView();
+    var wrap = $('channels');
+    if (!list.length) {
+      wrap.innerHTML = '';
+      show($('empty-channels'));
+      $('empty-channels').textContent = state.tab === 'fav'
+        ? 'Aucun favori. Pendant la lecture, ouvre le menu (OK) et appuie sur ❤.'
+        : (sources.length ? 'Aucune chaîne dans ce groupe.' : 'Aucune playlist. Va dans Réglages pour en ajouter une.');
+      return;
+    }
+    hide($('empty-channels'));
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+      var ch = list[i];
+      var fav = isFav(ch.url);
+      var initial = (ch.name || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '#';
+      html += '<div class="chan focusable' + (fav ? ' is-fav' : '') + '" data-i="' + i + '">' +
+        '<div class="chan-logo">' + (ch.logo ? '<img src="' + esc(ch.logo) + '" onerror="this.style.display=\'none\'">' : esc(initial)) + '</div>' +
+        '<div class="chan-main"><div class="chan-name">' + esc(ch.name) + '</div>' +
+        '<div class="chan-group">' + esc(ch.group || '') + '</div></div>' +
+        '<div class="chan-num">' + (ch.num || (i + 1)) + '</div>' +
+        '<div class="chan-fav">&#9829;</div></div>';
+    }
+    wrap.innerHTML = html;
+    setTransform(wrap, 'translateY(0)');
+  }
+
+  // ---------- Construction de la grille de focus (écran browse) ----------
+  function channelEls() { return [].slice.call($('channels').getElementsByClassName('chan')); }
+
+  function groupChannelRows(els) {
+    // Regroupe les cartes par ligne visuelle (même offsetTop).
+    var rows = [], cur = [], top = null;
+    for (var i = 0; i < els.length; i++) {
+      var t = els[i].offsetTop;
+      if (top === null || Math.abs(t - top) < 2) { cur.push(els[i]); top = (top === null ? t : top); }
+      else { rows.push(cur); cur = [els[i]]; top = t; }
+    }
+    if (cur.length) { rows.push(cur); }
+    return rows;
+  }
+
+  function buildBrowseGrid() {
+    var grid = [[].slice.call($('menu').getElementsByClassName('menu-item'))];
+    if (isTypeTab(state.tab)) {
+      grid.push([].slice.call($('groupbar').getElementsByClassName('group-chip')));
+    }
+    var rows = groupChannelRows(channelEls());
+    for (var i = 0; i < rows.length; i++) { grid.push(rows[i]); }
+    state.grid = grid;
+    state.chanRowStart = isTypeTab(state.tab) ? 2 : 1;
+  }
+
+  // ---------- Focus ----------
+  function currentEl() { var row = state.grid[state.r]; return row ? row[state.c] : null; }
+
+  // Retire tout surlignage résiduel (changement d'écran : l'ancien focus ne fait
+  // plus partie de la grille, donc focus() ne peut pas le nettoyer).
+  function clearAllFocus() {
+    var f = document.getElementsByClassName('focused');
+    while (f.length) { removeClass(f[0], 'focused'); }
+  }
+
+  function focus(r, c) {
+    var prev = currentEl();
+    if (prev) { removeClass(prev, 'focused'); }
+    if (!state.grid.length) { return; }
+    r = Math.max(0, Math.min(state.grid.length - 1, r));
+    if (!state.grid[r] || !state.grid[r].length) { return; }
+    c = Math.max(0, Math.min(state.grid[r].length - 1, c));
+    state.r = r; state.c = c; state.lastCol[r] = c;
+    var el = currentEl();
+    addClass(el, 'focused');
+    scrollIntoView();
+  }
+
+  function scrollIntoView() {
+    var el = currentEl();
+    if (state.screen === 'setup') { scrollSetup(el); return; }
+    if (state.screen !== 'browse') { return; }
+    if (el && hasClass(el, 'group-chip')) { scrollGroupbar(el); return; }
+    if (!el || !hasClass(el, 'chan')) { setTransform($('channels'), 'translateY(0)'); return; }
+    var wrap = $('channels');
+    var rowStart = state.chanRowStart;
+    var visRow = state.r - rowStart;             // index de ligne de cartes
+    var rowH = el.offsetHeight + 20;             // hauteur carte + marge (px)
+    var off = Math.max(0, (visRow - 1)) * rowH;  // garde une ligne de marge en haut
+    setTransform(wrap, 'translateY(' + (-off) + 'px)');
+  }
+
+  // Défilement vertical de l'écran Réglages/config pour garder l'élément visible
+  // (plusieurs sources => le contenu dépasse l'écran).
+  function scrollSetup(el) {
+    if (!el) { return; }
+    var box = $('setup');
+    var er = el.getBoundingClientRect(), br = box.getBoundingClientRect();
+    var margin = br.height * 0.15;
+    if (er.bottom > br.bottom - margin) { box.scrollTop += (er.bottom - (br.bottom - margin)); }
+    else if (er.top < br.top + margin) { box.scrollTop -= ((br.top + margin) - er.top); }
+  }
+
+  // Défilement horizontal de la barre de groupes pour garder la puce visible.
+  // Basé sur offsetLeft (position de mise en page, stable et insensible au
+  // transform/animation), dans le repère du track (position: relative).
+  function scrollGroupbar(el) {
+    var track = $('group-track'); if (!track) { return; }
+    var gb = $('groupbar');
+    var cs = window.getComputedStyle ? getComputedStyle(gb) : null;
+    var padL = cs ? parseFloat(cs.paddingLeft) || 0 : 0;
+    var padR = cs ? parseFloat(cs.paddingRight) || 0 : 0;
+    // La zone visible (overflow:hidden) = padding box, largeur clientWidth, et le
+    // track démarre à padL à l'intérieur. On raisonne dans ce repère (clip coords).
+    var clipW = gb.clientWidth;
+    var gutter = clipW * 0.06;
+    var left = padL + el.offsetLeft, right = left + el.offsetWidth;
+    var o = state.gbX || 0;                         // translateX(-o)
+    if (right > o + clipW - gutter) { o = right - clipW + gutter; }
+    if (left < o + gutter) { o = left - gutter; }
+    var maxO = Math.max(0, padL + track.scrollWidth + padR - clipW);
+    o = Math.max(0, Math.min(o, maxO));
+    state.gbX = o;
+    setTransform(track, 'translateX(' + (-o) + 'px)');
+  }
+
+  function move(dr, dc) {
+    if (state.editing) { return; }
+    if (dr !== 0) {
+      var nr = state.r + dr;
+      if (nr < 0 || nr >= state.grid.length) { return; }
+      var col = state.lastCol[nr];
+      if (nr === 0) {
+        col = TABS.indexOf(state.tab);
+      } else if (col === undefined) { col = Math.min(state.c, (state.grid[nr].length - 1)); }
+      col = Math.min(col, state.grid[nr].length - 1);
+      focus(nr, col);
+    } else {
+      var nc = state.c + dc;
+      if (nc < 0 || nc >= state.grid[state.r].length) { return; }
+      focus(state.r, nc);
+    }
+  }
+
+  // ---------- Changement d'onglet / groupe ----------
+  function selectTab(tab) {
+    var changedType = isTypeTab(tab) && typeOfTab(tab) !== typeOfTab(state.tab);
+    state.editing = false;
+    state.tab = tab;
+    if (tab === 'settings') { openSetup('manage'); return; }
+    // Les catégories diffèrent par type : on repart sur « Tous » en changeant de type.
+    if (changedType) { state.group = 'Tous'; }
+    state.screen = 'browse';
+    clearAllFocus();
+    hide($('setup')); show($('browse'));
+    renderMenu(); renderGroups(); renderChannels(); buildBrowseGrid();
+    // focus : première carte si possible, sinon menu
+    if (state.grid.length > state.chanRowStart && state.grid[state.chanRowStart].length) {
+      focus(state.chanRowStart, 0);
+    } else { focus(0, TABS.indexOf(tab)); }
+  }
+
+  function selectGroup(g) {
+    state.group = g; save(SK.lastGroup, g);
+    renderGroups(); renderChannels(); buildBrowseGrid();
+    focus(1, ['Tous'].concat(state.groups).indexOf(g));
+  }
+
+  // ---------- Activation (OK) sur browse ----------
+  function activateBrowse() {
+    var el = currentEl();
+    if (!el) { return; }
+    if (state.r === 0) { selectTab(el.getAttribute('data-tab')); return; }
+    if (state.tab === 'live' && state.r === 1) { selectGroup(el.getAttribute('data-group')); return; }
+    if (hasClass(el, 'chan')) {
+      var i = +el.getAttribute('data-i');
+      state.playIndex = i;
+      openChannel(i);
+    }
+  }
+
+  function backBrowse() {
+    if (state.r !== 0) { focus(0, TABS.indexOf(state.tab)); return; }
+    try { window.close(); } catch (e) {}
+  }
+
+  // ---------- Lecteur ----------
+  var video, uiTimer, statsTimer;
+
+  function hlsNative() {
+    return !!(video.canPlayType && (video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL')));
+  }
+  function setPlayerState(text, isErr) {
+    var el = $('player-state'); el.textContent = text;
+    if (isErr) { addClass(el, 'error'); } else { removeClass(el, 'error'); }
+  }
+  function showPlayerUi() {
+    removeClass($('player-ui'), 'hidden');
+    clearTimeout(uiTimer);
+    uiTimer = setTimeout(function () { if (state.layer === 'player' && !video.paused) { addClass($('player-ui'), 'hidden'); } }, 4500);
+  }
+  function fmt(t) {
+    if (!isFinite(t)) { return 'Direct'; }
+    t = Math.floor(t); var h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function quality() {
+    var dropped = 0, total = 0;
+    if (video && video.getVideoPlaybackQuality) { var q = video.getVideoPlaybackQuality(); dropped = q.droppedVideoFrames; total = q.totalVideoFrames; }
+    else if (video && 'webkitDroppedFrameCount' in video) { dropped = video.webkitDroppedFrameCount; total = video.webkitDecodedFrameCount; }
+    return { dropped: dropped, total: total, width: video ? video.videoWidth : 0, height: video ? video.videoHeight : 0 };
+  }
+  function updateStats() {
+    var q = quality();
+    $('player-time').textContent = fmt(video.currentTime) + (isFinite(video.duration) ? ' / ' + fmt(video.duration) : '');
+    $('player-stats').textContent = (q.width ? q.width + '×' + q.height + ' · ' : '') + 'img perdues ' + q.dropped + '/' + q.total;
+  }
+
+  function currentChannel() { return state.view[state.playIndex] || null; }
+
+  /* ---------- Moteur de lecture résilient ----------
+     Objectif : garder un buffer profond (plusieurs dizaines de secondes) pour
+     continuer à lire de façon fluide si la connexion hoquette, et reprendre
+     automatiquement sans fermer le lecteur. hls.js (HLS) et mpegts.js (TS) sont
+     utilisés s'ils sont embarqués ; sinon lecture native + watchdog. */
+  var BUFFER_TARGET = 60;       // secondes de buffer visé
+  var engine = null;            // { destroy: fn }
+  var watchdog = null;          // intervalle de surveillance
+  var lastT = 0, stalledFor = 0, reconnecting = false, reconnectTries = 0;
+
+  function teardownEngine() {
+    if (engine && engine.destroy) { try { engine.destroy(); } catch (e) {} }
+    engine = null;
+    try { video.removeAttribute('src'); video.load(); } catch (e) {}
+  }
+
+  function streamKind(rawUrl) {
+    var u = rawUrl.split('?')[0].toLowerCase();
+    if (u.indexOf('.m3u8') !== -1) { return 'hls'; }   // HLS explicite
+    // Xtream en direct = `host:port/user/pass/ID` (sans extension) ou `.ts` =>
+    // flux MPEG-TS continu, à lire avec mpegts.js (hls.js ne sait pas).
+    return 'ts';
+  }
+
+  function qualityPref() { return load(SK.quality, 'auto'); }  // 'auto' | 'max'
+
+  function playProxied(proxied, rawUrl, forceKind) {
+    teardownEngine();
+    reconnecting = false; reconnectTries = 0; stalledFor = 0; lastT = 0;
+    var kind = forceKind || streamKind(rawUrl);
+    state.playProxied = proxied; state.playRaw = rawUrl; state.playKind = kind;
+
+    // Mode « Qualité max » : lecteur natif de la TV = décodage MATÉRIEL (4K/HEVC).
+    // Si le natif échoue, le gestionnaire d'erreur bascule vers un moteur MSE.
+    if (qualityPref() === 'max' && !forceKind) { engine = engineNative(proxied, rawUrl, kind); return; }
+
+    if (kind === 'ts' && window.mpegts && window.mpegts.isSupported()) { engine = engineTs(proxied, rawUrl); return; }
+    if (kind === 'hls' && window.Hls && window.Hls.isSupported()) { engine = engineHls(proxied, rawUrl); return; }
+    // Repli : lecture native (la TV VIDAA lit le HLS, parfois le TS, en matériel).
+    engine = engineNative(proxied, rawUrl, kind);
+  }
+
+  // Bascule automatique vers l'autre moteur si le format a été mal deviné
+  // (ex. un flux sans extension qui est en fait du HLS, ou l'inverse).
+  function switchEngine(proxied, rawUrl, fromKind) {
+    if (state.altTried) { return false; }
+    state.altTried = true;
+    var other = fromKind === 'hls' ? 'ts' : 'hls';
+    var ok = (other === 'ts' && window.mpegts && window.mpegts.isSupported()) ||
+             (other === 'hls' && window.Hls && window.Hls.isSupported());
+    if (!ok) { return false; }
+    setBusy(true, 'Changement de lecteur…');
+    playProxied(proxied, rawUrl, other);
+    return true;
+  }
+
+  function engineHls(proxied, rawUrl) {
+    var hls = new window.Hls({
+      lowLatencyMode: false,
+      capLevelToPlayerSize: false,             // ne bride PAS la qualité à la taille du lecteur (plein écran) => 4K possible
+      startLevel: -1, autoLevelCapping: -1,    // aucune limite de niveau (meilleure qualité dispo)
+      maxBufferLength: BUFFER_TARGET,          // buffer avant visé (s)
+      maxMaxBufferLength: 180,                 // plafond dur
+      backBufferLength: 60,
+      liveSyncDurationCount: 6,                // reste un peu en retrait du direct = marge
+      liveMaxLatencyDurationCount: 30,
+      manifestLoadingMaxRetry: 10, manifestLoadingRetryDelay: 800, manifestLoadingMaxRetryTimeout: 16000,
+      levelLoadingMaxRetry: 10, levelLoadingRetryDelay: 800,
+      fragLoadingMaxRetry: 15, fragLoadingRetryDelay: 600, fragLoadingMaxRetryTimeout: 20000,
+      nudgeMaxRetry: 15, appendErrorMaxRetry: 10
+    });
+    hls.on(window.Hls.Events.ERROR, function (ev, data) {
+      if (data) { lastError = 'hls ' + data.type + '/' + data.details + (data.response && data.response.code ? ' (' + data.response.code + ')' : ''); }
+      if (!data || !data.fatal) { return; }  // non-fatale : hls.js gère/réessaie seul
+      var d = (data.details || '') + '';
+      // Format non-HLS (on lui a donné du TS brut) => bascule vers mpegts.js.
+      if (/ParsingError|IncompatibleCodecs/i.test(d) && switchEngine(proxied, rawUrl, 'hls')) { return; }
+      showReconnect();
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) { try { hls.startLoad(); } catch (e) {} }
+      else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) { try { hls.recoverMediaError(); } catch (e) {} }
+      else { hardReconnect(proxied, rawUrl, 'hls'); }
+    });
+    hls.loadSource(proxied);
+    hls.attachMedia(video);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, function () { tryPlay(); });
+    return { destroy: function () { try { hls.destroy(); } catch (e) {} } };
+  }
+
+  function engineTs(proxied, rawUrl) {
+    var player = window.mpegts.createPlayer(
+      { type: 'mpegts', isLive: true, url: proxied },
+      { enableStashBuffer: true, stashInitialSize: 1024 * 1024,      // gros stash = marge réseau
+        liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: BUFFER_TARGET,
+        liveBufferLatencyMinRemain: 1.0, lazyLoad: false, autoCleanupSourceBuffer: true,
+        reuseRedirectedURL: true }
+    );
+    player.on(window.mpegts.Events.ERROR, function (type, detail) {
+      lastError = 'mpegts ' + type + '/' + detail;
+      // Erreur de média (démux/codec) => le flux est peut-être du HLS : bascule.
+      if (type === window.mpegts.ErrorTypes.MEDIA_ERROR && switchEngine(proxied, rawUrl, 'ts')) { return; }
+      showReconnect(); hardReconnect(proxied, rawUrl, 'ts');
+    });
+    player.attachMediaElement(video);
+    player.load();
+    tryPlay();
+    return { destroy: function () { try { player.unload(); player.detachMediaElement(); player.destroy(); } catch (e) {} } };
+  }
+
+  function engineNative(proxied, rawUrl, kind) {
+    try { video.pause(); } catch (e) {}
+    video.src = proxied;
+    try { video.load(); } catch (e) {}
+    tryPlay(function (e) {
+      setPlayerState('Lecture refusée : ' + (e && e.name || e), true);
+    });
+    return { destroy: function () {}, native: true };
+  }
+
+  function tryPlay(onErr) {
+    var p = video.play();
+    if (p && p['catch']) { p['catch'](function (e) { if (onErr) { onErr(e); } }); }
+  }
+
+  var lastError = '';
+  function setBusy(on, text) {
+    if (on) { addClass($('player'), 'busy'); if (text) { $('player-spin-text').textContent = text; } }
+    else { removeClass($('player'), 'busy'); }
+  }
+  function showReconnect() {
+    reconnecting = true;
+    setPlayerState('Reconnexion…');
+    setBusy(true, 'Reconnexion…');
+    removeClass($('player-ui'), 'hidden');
+  }
+  function clearReconnect() {
+    if (reconnecting) { reconnecting = false; reconnectTries = 0; setPlayerState('Lecture'); }
+    setBusy(false);
+  }
+
+  function hardReconnect(proxied, rawUrl, kind) {
+    reconnectTries++;
+    if (reconnectTries > 20) { setPlayerState('Flux interrompu — vérifie la connexion', true); return; }
+    var delay = Math.min(8000, 600 * reconnectTries);
+    setTimeout(function () {
+      if (state.layer !== 'player' || !hasClass($('player'), 'open')) { return; }
+      playProxied(proxied, rawUrl, kind);
+    }, delay);
+  }
+
+  // Surveillance : si le temps n'avance plus (cale) alors que le lecteur est ouvert,
+  // on affiche « Reconnexion… » et on relance le flux au bout de quelques secondes.
+  function startWatchdog(proxied, rawUrl, kind) {
+    clearInterval(watchdog);
+    lastT = -1; stalledFor = 0;
+    watchdog = setInterval(function () {
+      if (state.layer !== 'player' && !reconnecting) { return; }
+      if (!video || video.paused) { return; }
+      var t = video.currentTime;
+      if (lastT >= 0 && Math.abs(t - lastT) < 0.02) {
+        stalledFor += 1;
+        if (stalledFor === 2) { showReconnect(); }
+        if (stalledFor >= 8) { stalledFor = 0; hardReconnect(proxied, rawUrl, kind); }
+      } else {
+        stalledFor = 0; clearReconnect();
+      }
+      lastT = t;
+    }, 1000);
+  }
+
+  function openChannel(i, direct) {
+    var ch = state.view[i];
+    if (!ch) { return; }
+    state.playIndex = i;
+    state.layer = 'player';
+    state.direct = !!direct;
+    closeCtx(true);
+    $('player-title').textContent = ch.name + (direct ? '  · TEST DIRECT (sans proxy)' : '');
+    updateFavLabel();
+    lastError = '';
+    state.altTried = false;
+    setPlayerState('Chargement…');
+    setBusy(true, direct ? 'Test direct (sans Mac)…' : 'Chargement du flux…');
+    addClass($('player'), 'open');
+    $('player').setAttribute('aria-hidden', 'false');
+    showPlayerUi();
+    // Test « sans Mac » : on vise l'URL brute du flux (http), sans le proxy du Mac.
+    var proxied = direct ? ch.url : proxyStream(ch.url);
+    playProxied(proxied, ch.url, null);
+    clearInterval(statsTimer); statsTimer = setInterval(updateStats, 1000);
+    startWatchdog(proxied, ch.url, streamKind(ch.url));
+  }
+
+  function zap(delta) {
+    if (!state.view.length) { return; }
+    var i = (state.playIndex + delta + state.view.length) % state.view.length;
+    openChannel(i);
+    toast(state.view[i].name);
+  }
+
+  function closePlayer() {
+    clearInterval(statsTimer); clearTimeout(uiTimer); clearInterval(watchdog);
+    reconnecting = false;
+    teardownEngine();
+    setBusy(false);
+    try { video.pause(); } catch (e) {}
+    removeClass($('player'), 'open');
+    $('player').setAttribute('aria-hidden', 'true');
+    closeCtx(true);
+    state.layer = 'none';
+    // refléter un éventuel changement de favori dans la liste
+    renderChannels(); buildBrowseGrid();
+    var el = currentEl(); if (el) { addClass(el, 'focused'); }
+  }
+
+  // ---------- Menu contextuel ----------
+  function openCtx() {
+    state.layer = 'ctx';
+    updateFavLabel();
+    show($('ctx'));
+    state.ctxEls = [].slice.call($('ctx-row').getElementsByClassName('ctx-btn'));
+    state.ctxI = 0;
+    focusCtx(0);
+    showPlayerUi();
+  }
+  function closeCtx(silent) {
+    hide($('ctx'));
+    var els = state.ctxEls || [];
+    for (var i = 0; i < els.length; i++) { removeClass(els[i], 'focused'); }
+    if (!silent && state.layer === 'ctx') { state.layer = 'player'; showPlayerUi(); }
+  }
+  function focusCtx(i) {
+    var els = state.ctxEls || []; if (!els.length) { return; }
+    removeClass(els[state.ctxI], 'focused');
+    state.ctxI = Math.max(0, Math.min(els.length - 1, i));
+    addClass(els[state.ctxI], 'focused');
+  }
+  function activateCtx() {
+    var el = (state.ctxEls || [])[state.ctxI]; if (!el) { return; }
+    var act = el.getAttribute('data-act');
+    if (act === 'prev') { closeCtx(true); state.layer = 'player'; zap(-1); }
+    else if (act === 'next') { closeCtx(true); state.layer = 'player'; zap(1); }
+    else if (act === 'fav') { toggleFav(); }
+    else if (act === 'info') { openInfo(); }
+  }
+
+  function toggleFav() {
+    var ch = currentChannel(); if (!ch) { return; }
+    var idx = favIndex(ch.url);
+    if (idx === -1) {
+      favorites.push({ name: ch.name, url: ch.url, logo: ch.logo, group: ch.group, id: ch.id, num: ch.num });
+      toast('Ajouté aux favoris ❤');
+    } else {
+      favorites.splice(idx, 1);
+      toast('Retiré des favoris');
+    }
+    save(SK.favorites, favorites);
+    updateFavLabel();
+  }
+  function updateFavLabel() {
+    var ch = currentChannel(); var on = ch && isFav(ch.url);
+    var btn = $('ctx-fav');
+    if (on) { addClass(btn, 'is-on'); } else { removeClass(btn, 'is-on'); }
+    $('ctx-fav-label').textContent = on ? 'Favori ✓' : 'Favori';
+    $('ctx-fav').getElementsByClassName('heart')[0].innerHTML = on ? '&#9829;' : '&#9825;';
+    $('player-nowfav').innerHTML = on ? '&#9829; Dans vos favoris' : '';
+  }
+
+  // ---------- Infos / diagnostic ----------
+  function hisense(fn) { try { return typeof window[fn] === 'function' ? String(window[fn]()) : 'n/a'; } catch (e) { return 'err'; } }
+  function diagnostics() {
+    var ch = currentChannel();
+    return {
+      version: VERSION,
+      chaine: ch ? ch.name : '—',
+      flux: ch ? ch.url : '—',
+      groupe: ch ? ch.group : '—',
+      derniereErreur: lastError || '—',
+      etatLecteur: $('player-state') ? $('player-state').textContent : '—',
+      playlists: sources.length, chaines: state.channels.length, favoris: favorites.length,
+      moteur: (window.Hls && window.Hls.isSupported() ? 'hls.js' : '') +
+              (window.mpegts && window.mpegts.isSupported() ? (window.Hls ? '+' : '') + 'mpegts.js' : '') ||
+              (video && hlsNative() ? 'HLS natif' : 'natif'),
+      bufferAvance: (function () {
+        try { if (video && video.buffered && video.buffered.length) { return Math.max(0, (video.buffered.end(video.buffered.length - 1) - video.currentTime)).toFixed(1) + ' s'; } } catch (e) {}
+        return '—';
+      })(),
+      hlsNatif: video ? hlsNative() : '?',
+      resolution: (function () { var q = quality(); return q.width ? q.width + '×' + q.height : '—'; })(),
+      userAgent: navigator.userAgent,
+      modele: hisense('Hisense_GetModelName'), firmware: hisense('Hisense_GetFirmWareVersion')
+    };
+  }
+  function openInfo() {
+    var d = diagnostics(), lines = [];
+    for (var k in d) { if (d.hasOwnProperty(k)) { lines.push(k + ' : ' + d[k]); } }
+    $('modal-title').textContent = 'Infos chaîne';
+    $('modal-body').textContent = lines.join('\n');
+    state.modalReturn = state.layer;
+    state.layer = 'modal';
+    addClass($('modal'), 'open');
+    addClass($('modal-close'), 'focused');
+  }
+  function closeModal() {
+    removeClass($('modal'), 'open'); removeClass($('modal-close'), 'focused');
+    state.layer = state.modalReturn === 'ctx' ? 'ctx' : (hasClass($('player'), 'open') ? 'player' : 'none');
+    if (state.layer === 'ctx') { show($('ctx')); }
+  }
+
+  // ---------- Setup / réglages ----------
+  function openSetup(mode) {
+    clearAllFocus();
+    state.screen = 'setup';
+    state.editing = false;
+    state.setupMode = 'xtream';
+    show($('setup')); hide($('browse'));
+    var manage = (mode === 'manage');
+    $('setup-title').textContent = manage ? 'Playlists & réglages' : 'Ajouter une playlist';
+    if (sources.length) { show($('setup-cancel')); } else { hide($('setup-cancel')); }
+    setSetupMode('xtream');
+    renderSources();
+    renderQuality();
+    renderConn();
+    $('setup-msg').textContent = '';
+    buildSetupGrid();
+    // focus premier segment
+    focus(0, 0);
+  }
+
+  function setSetupMode(mode) {
+    state.setupMode = mode;
+    var segs = $('setup-mode').getElementsByClassName('seg-item');
+    for (var i = 0; i < segs.length; i++) {
+      if (segs[i].getAttribute('data-mode') === mode) { addClass(segs[i], 'active'); } else { removeClass(segs[i], 'active'); }
+    }
+    if (mode === 'xtream') { show($('fields-xtream')); hide($('fields-m3u')); }
+    else { hide($('fields-xtream')); show($('fields-m3u')); }
+  }
+
+  function renderSources() {
+    var box = $('sources-list');
+    if (!sources.length) { box.innerHTML = ''; return; }
+    var html = '<div style="font-size:2rem;color:#9a9aa2;margin:1rem 0 1.4rem">Playlists enregistrées</div>';
+    for (var i = 0; i < sources.length; i++) {
+      var s = sources[i];
+      var detail = s.type === 'm3u' ? s.url : (s.host + ' · ' + s.user);
+      html += '<div class="source-item"><div><div class="src-name">' + esc(s.name || ('Playlist ' + (i + 1))) +
+        '</div><div class="src-detail">' + esc(detail) + '</div></div>' +
+        '<div class="src-del focusable" data-del="' + i + '">Supprimer</div></div>';
+    }
+    box.innerHTML = html;
+  }
+
+  function buildSetupGrid() {
+    var grid = [];
+    grid.push([].slice.call($('setup-mode').getElementsByClassName('seg-item')));
+    var fields = state.setupMode === 'xtream' ? $('fields-xtream') : $('fields-m3u');
+    var inputs = fields.getElementsByClassName('inp');
+    for (var i = 0; i < inputs.length; i++) { grid.push([inputs[i]]); }
+    var actions = [$('setup-save')];
+    if (!$('setup-cancel').hidden) { actions.push($('setup-cancel')); }
+    grid.push(actions);
+    grid.push([].slice.call($('quality-mode').getElementsByClassName('seg-item')));
+    grid.push([].slice.call($('conn-mode').getElementsByClassName('seg-item')));
+    grid.push([$('test-nomac')]);
+    var dels = [].slice.call($('sources-list').getElementsByClassName('src-del'));
+    for (var k = 0; k < dels.length; k++) { grid.push([dels[k]]); }
+    state.grid = grid;
+  }
+
+  function startEdit(input) {
+    state.editing = true;
+    addClass(input, 'editing');
+    try { input.focus(); var v = input.value; input.value = ''; input.value = v; } catch (e) {}
+  }
+  function stopEdit(input) {
+    state.editing = false;
+    removeClass(input, 'editing');
+    try { input.blur(); } catch (e) {}
+  }
+
+  function testNoMac() {
+    var ch = null;
+    for (var i = 0; i < state.channels.length; i++) { if ((state.channels[i].ptype || 'live') === 'live') { ch = state.channels[i]; break; } }
+    if (!ch) { ch = state.channels[0]; }
+    if (!ch) { setMsg('Ajoute d’abord une playlist pour tester.', 'error'); return; }
+    state.screen = 'browse';           // pour que le lecteur se referme proprement sur browse
+    hide($('setup')); show($('browse'));
+    renderMenu(); renderGroups(); renderChannels(); buildBrowseGrid();
+    state.view = [ch];
+    openChannel(0, true);
+  }
+  function setConn(c) {
+    save(SK.conn, c);
+    var segs = $('conn-mode').getElementsByClassName('seg-item');
+    for (var i = 0; i < segs.length; i++) {
+      if (segs[i].getAttribute('data-c') === c) { addClass(segs[i], 'active'); } else { removeClass(segs[i], 'active'); }
+    }
+    toast(c === 'direct' ? 'Connexion directe (sans Mac)' : 'Connexion via le Mac');
+  }
+  function renderConn() {
+    var c = load(SK.conn, 'direct');
+    var segs = $('conn-mode').getElementsByClassName('seg-item');
+    for (var i = 0; i < segs.length; i++) {
+      if (segs[i].getAttribute('data-c') === c) { addClass(segs[i], 'active'); } else { removeClass(segs[i], 'active'); }
+    }
+  }
+  function setQuality(q) {
+    save(SK.quality, q);
+    var segs = $('quality-mode').getElementsByClassName('seg-item');
+    for (var i = 0; i < segs.length; i++) {
+      if (segs[i].getAttribute('data-q') === q) { addClass(segs[i], 'active'); } else { removeClass(segs[i], 'active'); }
+    }
+    toast(q === 'max' ? 'Qualité max (lecteur natif)' : 'Lecture fluide (auto)');
+  }
+  function renderQuality() { setQualityActiveOnly(load(SK.quality, 'auto')); }
+  function setQualityActiveOnly(q) {
+    var segs = $('quality-mode').getElementsByClassName('seg-item');
+    for (var i = 0; i < segs.length; i++) {
+      if (segs[i].getAttribute('data-q') === q) { addClass(segs[i], 'active'); } else { removeClass(segs[i], 'active'); }
+    }
+  }
+
+  function activateSetup() {
+    var el = currentEl(); if (!el) { return; }
+    if (el.hasAttribute('data-q')) {
+      setQuality(el.getAttribute('data-q'));
+    } else if (el.hasAttribute('data-c')) {
+      setConn(el.getAttribute('data-c'));
+    } else if (hasClass(el, 'seg-item')) {
+      setSetupMode(el.getAttribute('data-mode')); buildSetupGrid(); focus(0, state.c);
+    } else if (hasClass(el, 'inp')) {
+      startEdit(el);
+    } else if (el.id === 'test-nomac') {
+      testNoMac();
+    } else if (el.id === 'setup-save') {
+      saveSource();
+    } else if (el.id === 'setup-cancel') {
+      cancelSetup();
+    } else if (hasClass(el, 'src-del')) {
+      deleteSource(+el.getAttribute('data-del'));
+    }
+  }
+
+  function val(id) { var e = $(id); return e ? e.value.replace(/^\s+|\s+$/g, '') : ''; }
+
+  function saveSource() {
+    var src;
+    if (state.setupMode === 'xtream') {
+      var host = val('x-host'), user = val('x-user'), pass = val('x-pass');
+      if (!host || !user || !pass) { return setMsg('Renseigne serveur, identifiant et mot de passe.', 'error'); }
+      src = { type: 'xtream', name: val('x-name') || host, host: host, user: user, pass: pass };
+    } else {
+      var url = val('m-url');
+      if (!url) { return setMsg('Renseigne l’URL M3U.', 'error'); }
+      if (!/^https?:\/\//i.test(url)) { url = 'http://' + url; }
+      src = { type: 'm3u', name: val('m-name') || 'Playlist M3U', url: url };
+    }
+    setMsg('Vérification de la playlist…', '');
+    xhrText(proxyM3U(sourceToUrl(src)), function (err, text) {
+      if (err) { return setMsg('Échec : ' + err.message, 'error'); }
+      var chans = parseM3U(text);
+      if (!chans.length) { return setMsg('Playlist vide ou invalide (aucune chaîne trouvée).', 'error'); }
+      sources.push(src); save(SK.sources, sources);
+      // vider les champs
+      var ids = ['x-name', 'x-host', 'x-user', 'x-pass', 'm-name', 'm-url'];
+      for (var i = 0; i < ids.length; i++) { if ($(ids[i])) { $(ids[i]).value = ''; } }
+      setMsg(chans.length + ' chaînes trouvées. Playlist ajoutée ✓', 'ok');
+      loadAllChannels(function () { state.tab = 'live'; state.group = 'Tous'; selectTab('live'); });
+    });
+  }
+
+  function cancelSetup() {
+    if (!sources.length) { return; }
+    state.tab = 'live'; selectTab('live');
+  }
+
+  function deleteSource(i) {
+    if (i < 0 || i >= sources.length) { return; }
+    sources.splice(i, 1); save(SK.sources, sources);
+    renderSources(); buildSetupGrid();
+    setMsg('Playlist supprimée.', 'ok');
+    loadAllChannels(function () { if (!sources.length) { openSetup('add'); } else { buildSetupGrid(); focus(0, 0); } });
+  }
+
+  function setMsg(text, kind) {
+    var el = $('setup-msg'); el.textContent = text;
+    el.className = 'setup-msg' + (kind ? ' ' + kind : '');
+  }
+
+  // ---------- Toast / loading ----------
+  var toastTimer;
+  function toast(text) {
+    var el = $('toast'); el.textContent = text; show(el);
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { hide(el); }, 2200);
+  }
+  function showLoading(text) { $('loading-text').textContent = text || 'Chargement…'; show($('loading')); }
+  function hideLoading() { hide($('loading')); }
+
+  // ---------- Clavier / télécommande ----------
+  function keyCode(e) { return e.keyCode || e.which || KEY_NAMES[e.key] || 0; }
+
+  function onKey(e) {
+    var k = keyCode(e), handled = true;
+
+    // Édition d'un champ : on laisse le clavier natif, on n'intercepte que Entrée/Retour.
+    if (state.editing) {
+      var input = currentEl();
+      if (is(k, KEY.OK)) { stopEdit(input); }
+      else if (is(k, KEY.BACK)) { stopEdit(input); }
+      else { handled = false; }
+      if (handled) { e.preventDefault(); e.stopPropagation(); }
+      return;
+    }
+
+    if (state.layer === 'modal') {
+      if (is(k, KEY.BACK) || is(k, KEY.OK)) { closeModal(); } else { handled = false; }
+    } else if (state.layer === 'ctx') {
+      if (is(k, KEY.LEFT)) { focusCtx(state.ctxI - 1); }
+      else if (is(k, KEY.RIGHT)) { focusCtx(state.ctxI + 1); }
+      else if (is(k, KEY.OK)) { activateCtx(); }
+      else if (is(k, KEY.BACK) || is(k, KEY.DOWN)) { closeCtx(false); }
+      else { handled = false; }
+    } else if (state.layer === 'player') {
+      if (is(k, KEY.BACK) || is(k, KEY.STOP)) { closePlayer(); }
+      else if (is(k, KEY.OK) || is(k, KEY.UP)) { openCtx(); }
+      else if (is(k, KEY.LEFT) || is(k, KEY.RW)) { zap(-1); }
+      else if (is(k, KEY.RIGHT) || is(k, KEY.FF)) { zap(1); }
+      else if (is(k, KEY.RED)) { toggleFav(); }
+      else if (is(k, KEY.PLAYPAUSE)) { if (video.paused) { video.play(); } else { video.pause(); } showPlayerUi(); }
+      else { handled = false; }
+    } else if (state.screen === 'setup') {
+      if (is(k, KEY.LEFT)) { move(0, -1); }
+      else if (is(k, KEY.RIGHT)) { move(0, 1); }
+      else if (is(k, KEY.UP)) { move(-1, 0); }
+      else if (is(k, KEY.DOWN)) { move(1, 0); }
+      else if (is(k, KEY.OK)) { activateSetup(); }
+      else if (is(k, KEY.BACK)) { if (!$('setup-cancel').hidden) { cancelSetup(); } }
+      else { handled = false; }
+    } else { // browse
+      if (is(k, KEY.LEFT)) { move(0, -1); }
+      else if (is(k, KEY.RIGHT)) { move(0, 1); }
+      else if (is(k, KEY.UP)) { move(-1, 0); }
+      else if (is(k, KEY.DOWN)) { move(1, 0); }
+      else if (is(k, KEY.OK)) { activateBrowse(); }
+      else if (is(k, KEY.BACK)) { backBrowse(); }
+      else { handled = false; }
+    }
+    if (handled) { e.preventDefault(); e.stopPropagation(); }
+  }
+
+  // Pointeur (mode curseur de certaines télécommandes VIDAA).
+  function onClick(e) {
+    var el = e.target;
+    while (el && el !== document.body && !hasClass(el, 'focusable')) { el = el.parentNode; }
+    if (!el || el === document.body) { return; }
+    if (state.layer === 'modal') { closeModal(); return; }
+    if (state.layer === 'ctx') {
+      var cs = state.ctxEls || [];
+      for (var i = 0; i < cs.length; i++) { if (cs[i] === el) { focusCtx(i); activateCtx(); return; } }
+    }
+    for (var r = 0; r < state.grid.length; r++) {
+      var c = state.grid[r].indexOf(el);
+      if (c !== -1) {
+        focus(r, c);
+        if (state.screen === 'setup') { activateSetup(); } else { activateBrowse(); }
+        return;
+      }
+    }
+  }
+
+  // ---------- Horloge ----------
+  function tick() { var d = new Date(), h = d.getHours(), m = d.getMinutes(); $('clock').textContent = (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m; }
+
+  // ---------- Démarrage ----------
+  function init() {
+    $('version').textContent = 'v' + VERSION;
+    video = $('video');
+    video.addEventListener('playing', function () { clearReconnect(); setBusy(false); setPlayerState('Lecture'); showPlayerUi(); });
+    video.addEventListener('pause', function () { if (state.layer === 'player' && !reconnecting) { setPlayerState('Pause'); showPlayerUi(); } });
+    video.addEventListener('waiting', function () { if (!reconnecting) { setBusy(true, 'Mise en mémoire tampon…'); setPlayerState('Mise en mémoire tampon…'); } });
+    video.addEventListener('canplay', function () { if (!reconnecting) { setBusy(false); } });
+    video.addEventListener('error', function () {
+      if (!hasClass($('player'), 'open')) { return; }
+      var er = video.error;
+      lastError = 'video code ' + (er ? er.code : '?');
+      // En lecture native : si un moteur MSE peut prendre le relais (ex. mode Max
+      // où le natif ne décode pas ce flux), on bascule une fois ; sinon on relance.
+      var ch = currentChannel();
+      if (ch && engine && engine.native) {
+        showReconnect();
+        if (!state.altTried) { state.altTried = true; playProxied(proxyStream(ch.url), ch.url, streamKind(ch.url)); }
+        else { hardReconnect(proxyStream(ch.url), ch.url, streamKind(ch.url)); }
+      } else if (ch && !engine) { showReconnect(); hardReconnect(proxyStream(ch.url), ch.url, streamKind(ch.url)); }
+      else { setPlayerState('Erreur vidéo' + (er ? ' (code ' + er.code + ')' : ''), true); }
+    });
+
+    renderMenu();
+    state.group = load(SK.lastGroup, 'Tous');
+    tick(); setInterval(tick, 5000);
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('click', onClick, false);
+
+    if (!sources.length) {
+      openSetup('add');
+    } else {
+      loadAllChannels(function () { selectTab('live'); });
+    }
+  }
+
+  // Accès lecture seule pour les tests.
+  window.MyIPTV = {
+    version: VERSION,
+    state: function () {
+      var el = currentEl();
+      return {
+        screen: state.screen, layer: state.layer, tab: state.tab, group: state.group,
+        row: state.r, col: state.c, editing: state.editing,
+        channels: state.channels.length, view: state.view.length, favorites: favorites.length,
+        sources: sources.length, playIndex: state.playIndex,
+        focusedText: el ? (el.textContent || el.value || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '').slice(0, 60) : null,
+        current: currentChannel() ? currentChannel().name : null,
+        video: video ? { paused: video.paused, time: video.currentTime, readyState: video.readyState, quality: quality() } : null
+      };
+    },
+    diagnostics: diagnostics,
+    _parse: parseM3U
+  };
+
+  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', init); } else { init(); }
+})();

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <defs>
+    <radialGradient id="bg" cx="0.3" cy="0.2" r="1">
+      <stop offset="0" stop-color="#2a2a33"/><stop offset="1" stop-color="#0b0b0f"/>
+    </radialGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff2a36"/><stop offset="1" stop-color="#a3000b"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="400" fill="url(#bg)"/>
+  <g transform="translate(110 48) scale(1.5)">
+    <path d="M42 14 L60 32 L78 14" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="8" y="30" width="104" height="80" rx="20" fill="url(#g)"/>
+    <path d="M50 50 L80 70 L50 90 Z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+  </g>
+  <text x="200" y="330" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="64" font-weight="800" letter-spacing="3" fill="#fff">MY<tspan fill="#e50914">IPTV</tspan></text>
+</svg>

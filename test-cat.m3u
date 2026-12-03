@@ -1,0 +1,23 @@
+#EXTM3U
+#EXTINF:-1 group-title="FR| GENERAL",TF1
+http://h:8080/u/p/1
+#EXTINF:-1 group-title="FR| GENERAL",France 2
+http://h:8080/u/p/2
+#EXTINF:-1 group-title="SPORT",beIN Sports 1
+http://h:8080/u/p/3
+#EXTINF:-1 group-title="SPORT",RMC Sport 1
+http://h:8080/u/p/4
+#EXTINF:-1 group-title="NEWS",BFM TV
+http://h:8080/u/p/5
+#EXTINF:-1 group-title="FILMS ACTION",John Wick
+http://h:8080/movie/u/p/10.mp4
+#EXTINF:-1 group-title="FILMS ACTION",Mad Max
+http://h:8080/movie/u/p/11.mp4
+#EXTINF:-1 group-title="FILMS COMEDIE",Intouchables
+http://h:8080/movie/u/p/12.mp4
+#EXTINF:-1 group-title="SERIES FR",Engrenages S01E01
+http://h:8080/series/u/p/20.mp4
+#EXTINF:-1 group-title="SERIES FR",Engrenages S01E02
+http://h:8080/series/u/p/21.mp4
+#EXTINF:-1 group-title="SERIES NETFLIX",Lupin S01E01
+http://h:8080/series/u/p/22.mp4
