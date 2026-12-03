@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.0';
+  var VERSION = '1.1.1';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -35,11 +35,36 @@
   // ---------- Stockage ----------
   var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome' };
   var DEFAULT_WELCOME = 'Diagne Family IPTV';
-  function load(k, def) {
-    try { var v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); }
-    catch (e) { return def; }
+  // Certains webviews TV (VIDAA sideload) ne conservent pas le localStorage entre
+  // deux ouvertures. On double donc chaque écriture avec un cookie longue durée,
+  // et on relit depuis le cookie si le localStorage est vide au démarrage.
+  function setCookie(k, s) {
+    try { document.cookie = 'ck_' + encodeURIComponent(k) + '=' + encodeURIComponent(s) + ';path=/;max-age=31536000'; } catch (e) {}
   }
-  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function getCookie(k) {
+    try {
+      var name = 'ck_' + encodeURIComponent(k);
+      var parts = document.cookie ? document.cookie.split('; ') : [];
+      for (var i = 0; i < parts.length; i++) {
+        var eq = parts[i].indexOf('=');
+        if (eq > -1 && parts[i].slice(0, eq) === name) { return decodeURIComponent(parts[i].slice(eq + 1)); }
+      }
+    } catch (e) {}
+    return null;
+  }
+  function load(k, def) {
+    var v = null;
+    try { v = localStorage.getItem(k); } catch (e) {}
+    if (v == null) { v = getCookie(k); }
+    if (v == null) { return def; }
+    try { return JSON.parse(v); } catch (e) { return def; }
+  }
+  function save(k, v) {
+    var s;
+    try { s = JSON.stringify(v); } catch (e) { return; }
+    try { localStorage.setItem(k, s); } catch (e) {}
+    if (s.length < 3800) { setCookie(k, s); }  // limite d'un cookie ~4 Ko
+  }
 
   // ---------- État ----------
   var state = {
@@ -1198,6 +1223,8 @@
   // ---------- Démarrage ----------
   function init() {
     $('version').textContent = 'v' + VERSION;
+    // Demande un stockage persistant (empêche l'éviction du localStorage sur certaines TV).
+    try { if (navigator.storage && navigator.storage.persist) { navigator.storage.persist(); } } catch (e) {}
     video = $('video');
     video.addEventListener('playing', function () { clearReconnect(); setBusy(false); setPlayerState('Lecture'); showPlayerUi(); });
     video.addEventListener('pause', function () { if (state.layer === 'player' && !reconnecting) { setPlayerState('Pause'); showPlayerUi(); } });
