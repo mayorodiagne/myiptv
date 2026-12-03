@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.2';
+  var VERSION = '1.1.3';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -964,7 +964,7 @@
     return {
       version: VERSION,
       chaine: ch ? ch.name : '—',
-      flux: ch ? ch.url : '—',
+      flux: ch ? redact(ch.url) : '—',
       groupe: ch ? ch.group : '—',
       derniereErreur: lastError || '—',
       etatLecteur: $('player-state') ? $('player-state').textContent : '—',
@@ -982,10 +982,27 @@
       modele: hisense('Hisense_GetModelName'), firmware: hisense('Hisense_GetFirmWareVersion')
     };
   }
+  function fmtLog(e) {
+    var d = new Date(e.t), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    var s = p(d.getMinutes()) + ':' + p(d.getSeconds()) + ' ' + e.tag;
+    for (var k in e) { if (e.hasOwnProperty(k) && k !== 't' && k !== 'tag') { s += ' ' + k + '=' + e[k]; } }
+    return s;
+  }
   function openInfo() {
     var d = diagnostics(), lines = [];
-    for (var k in d) { if (d.hasOwnProperty(k)) { lines.push(k + ' : ' + d[k]); } }
-    $('modal-title').textContent = 'Infos chaîne';
+    // Résumé compact (visible en une photo), puis le journal, puis le reste.
+    lines.push('v' + d.version + ' · ' + d.chaine);
+    lines.push('moteur : ' + d.moteur + ' · ' + d.resolution + ' · buffer ' + d.bufferAvance);
+    lines.push('état : ' + d.etatLecteur + ' · err : ' + d.derniereErreur);
+    lines.push('firmware : ' + d.firmware);
+    lines.push('');
+    lines.push('—— JOURNAL (' + DBG.length + ' evts) ——');
+    var important = [], stats = [];
+    for (var i = 0; i < DBG.length; i++) { (DBG[i].tag === 'stat' ? stats : important).push(DBG[i]); }
+    var show = important.slice(-14).concat(stats.slice(-2));
+    show.sort(function (a, b) { return a.t - b.t; });
+    for (var j = 0; j < show.length; j++) { lines.push(fmtLog(show[j])); }
+    $('modal-title').textContent = 'Infos & journal';
     $('modal-body').textContent = lines.join('\n');
     state.modalReturn = state.layer;
     state.layer = 'modal';
