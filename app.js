@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.4';
+  var VERSION = '1.1.5';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -703,12 +703,14 @@
 
     // Mode « Qualité max » : lecteur natif de la TV = décodage MATÉRIEL (4K/HEVC).
     // Si le natif échoue, le gestionnaire d'erreur bascule vers un moteur MSE.
-    if (qualityPref() === 'max' && !forceKind) { dbg('engine', { e: 'native', mode: 'max' }); engine = engineNative(proxied, rawUrl, kind); return; }
-
-    if (kind === 'ts' && window.mpegts && window.mpegts.isSupported()) { dbg('engine', { e: 'mpegts' }); engine = engineTs(proxied, rawUrl); return; }
-    if (kind === 'hls' && window.Hls && window.Hls.isSupported()) { dbg('engine', { e: 'hls.js' }); engine = engineHls(proxied, rawUrl); return; }
-    // Repli : lecture native (la TV VIDAA lit le HLS, parfois le TS, en matériel).
-    dbg('engine', { e: 'native', kind: kind }); engine = engineNative(proxied, rawUrl, kind);
+    // Page https + flux http : les moteurs JS (mpegts.js/hls.js) TÉLÉCHARGENT le flux
+    // par requête → bloqué par le « contenu mixte » (NetworkError). Le lecteur NATIF
+    // lit le http directement en MATÉRIEL = pleine résolution + stable (comme les autres
+    // applis IPTV). => natif EN PRIORITÉ ; les moteurs MSE ne servent que de repli explicite.
+    if (!forceKind) { dbg('engine', { e: 'native', kind: kind }); engine = engineNative(proxied, rawUrl, kind); return; }
+    if (forceKind === 'ts' && window.mpegts && window.mpegts.isSupported()) { dbg('engine', { e: 'mpegts', fb: 1 }); engine = engineTs(proxied, rawUrl); return; }
+    if (forceKind === 'hls' && window.Hls && window.Hls.isSupported()) { dbg('engine', { e: 'hls.js', fb: 1 }); engine = engineHls(proxied, rawUrl); return; }
+    dbg('engine', { e: 'native', fb: 1 }); engine = engineNative(proxied, rawUrl, kind);
   }
 
   // Bascule automatique vers l'autre moteur si le format a été mal deviné
@@ -834,7 +836,7 @@
     var delay = Math.min(8000, 600 * reconnectTries);
     setTimeout(function () {
       if (state.layer !== 'player' || !hasClass($('player'), 'open')) { return; }
-      playProxied(proxied, rawUrl, kind);
+      playProxied(proxied, rawUrl, null);  // relance en natif (prioritaire)
     }, delay);
   }
 
@@ -1309,12 +1311,11 @@
       lastError = 'video code ' + (er ? er.code : '?');
       // En lecture native : si un moteur MSE peut prendre le relais (ex. mode Max
       // où le natif ne décode pas ce flux), on bascule une fois ; sinon on relance.
+      dbg('err', { e: 'native', code: er ? er.code : '?' });
       var ch = currentChannel();
-      if (ch && engine && engine.native) {
-        showReconnect();
-        if (!state.altTried) { state.altTried = true; playProxied(proxyStream(ch.url), ch.url, streamKind(ch.url)); }
-        else { hardReconnect(proxyStream(ch.url), ch.url, streamKind(ch.url)); }
-      } else if (ch && !engine) { showReconnect(); hardReconnect(proxyStream(ch.url), ch.url, streamKind(ch.url)); }
+      // Le natif lit le http en matériel ; en cas d'erreur on relance en NATIF
+      // (les moteurs MSE ne peuvent pas récupérer un flux http sur page https).
+      if (ch) { showReconnect(); hardReconnect(proxyStream(ch.url), ch.url, null); }
       else { setPlayerState('Erreur vidéo' + (er ? ' (code ' + er.code + ')' : ''), true); }
     });
 
