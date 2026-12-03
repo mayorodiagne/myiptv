@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My IPTV</title>
 <link rel="icon" href="img/icon-400.png">
-<link rel="stylesheet" href="app.css?v=1.1.8">
+<link rel="stylesheet" href="app.css?v=1.2.0">
 </head>
 <body>
 <div id="app">
@@ -44,6 +44,17 @@
     <div class="home-section-title" id="home-fav-title">Mes favoris</div>
     <div class="home-fav" id="home-fav"><!-- cartes favoris --></div>
     <div class="home-empty" id="home-empty" hidden>Aucun favori pour l’instant. Pendant la lecture d’une chaîne, ouvre le menu (OK) puis ❤ pour l’ajouter ici.</div>
+  </section>
+
+  <!-- ---------- Recherche ---------- -->
+  <section class="search" id="search" hidden>
+    <div class="search-head">
+      <div class="search-label">Rechercher une chaîne</div>
+      <div class="search-query" id="search-query"></div>
+    </div>
+    <div class="search-kb" id="search-kb"><!-- clavier injecté --></div>
+    <div class="search-results-title" id="search-results-title">Tape des lettres pour chercher…</div>
+    <div class="search-results" id="search-results"><!-- résultats injectés --></div>
   </section>
 
   <!-- ---------- Navigation chaînes ---------- -->
@@ -165,6 +176,6 @@
 <!-- Moteurs de lecture résilients (embarqués localement). Absents = repli natif. -->
 <script src="vendor/hls.min.js" onerror="window.__noHls=1"></script>
 <script src="vendor/mpegts.min.js" onerror="window.__noMpegts=1"></script>
-<script src="app.js?v=1.1.8"></script>
+<script src="app.js?v=1.2.0"></script>
 </body>
 </html>

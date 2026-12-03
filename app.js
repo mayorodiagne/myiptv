@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.8';
+  var VERSION = '1.2.0';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -255,12 +255,13 @@
   }
 
   // ---------- Rendu : menu ----------
-  var TABS = ['home', 'live', 'movies', 'series', 'fav', 'settings'];
+  var TABS = ['home', 'search', 'live', 'movies', 'series', 'fav', 'settings'];
   function typeOfTab(tab) { return (tab === 'movies' || tab === 'series') ? tab : 'live'; }
   function isTypeTab(tab) { return tab === 'live' || tab === 'movies' || tab === 'series'; }
   function renderMenu() {
     var items = [
       { tab: 'home', label: 'Accueil' },
+      { tab: 'search', label: 'Rechercher' },
       { tab: 'live', label: 'Live TV' },
       { tab: 'movies', label: 'Films' },
       { tab: 'series', label: 'Séries' },
@@ -273,6 +274,96 @@
         '" data-tab="' + items[i].tab + '">' + esc(items[i].label) + '</div>';
     }
     $('menu').innerHTML = html;
+  }
+
+  // ---------- Recherche ----------
+  var KB_LAYOUT = [
+    ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
+    ['H', 'I', 'J', 'K', 'L', 'M', 'N'],
+    ['O', 'P', 'Q', 'R', 'S', 'T', 'U'],
+    ['V', 'W', 'X', 'Y', 'Z', '0', '1'],
+    ['2', '3', '4', '5', '6', '7', '8', '9'],
+    [{ k: 'space', l: 'Espace' }, { k: 'back', l: '⌫ Effacer' }, { k: 'clear', l: 'Vider' }]
+  ];
+  function sNorm(s) { return (s || '').toUpperCase(); }
+  function renderKb() {
+    var html = '';
+    for (var r = 0; r < KB_LAYOUT.length; r++) {
+      html += '<div class="kb-row">';
+      for (var c = 0; c < KB_LAYOUT[r].length; c++) {
+        var key = KB_LAYOUT[r][c];
+        if (typeof key === 'string') { html += '<div class="kb-key focusable" data-k="' + key + '">' + key + '</div>'; }
+        else { html += '<div class="kb-key kb-wide focusable" data-k="' + key.k + '">' + esc(key.l) + '</div>'; }
+      }
+      html += '</div>';
+    }
+    $('search-kb').innerHTML = html;
+  }
+  function searchType(k) {
+    if (state.query === undefined) { state.query = ''; }
+    if (k === 'space') { state.query += ' '; }
+    else if (k === 'back') { state.query = state.query.slice(0, -1); }
+    else if (k === 'clear') { state.query = ''; }
+    else { state.query += k; }
+    $('search-query').textContent = state.query;
+    var r = state.r, c = state.c;        // garde le focus sur la touche
+    renderSearchResults();
+    buildSearchGrid();
+    focus(r, c);
+  }
+  function renderSearchResults() {
+    var q = (state.query || '').replace(/^\s+|\s+$/g, '');
+    var box = $('search-results'), title = $('search-results-title');
+    if (!q) { state.view = []; box.innerHTML = ''; title.textContent = 'Tape des lettres pour chercher…'; return; }
+    var qq = sNorm(q), res = [];
+    for (var i = 0; i < state.channels.length && res.length < 48; i++) {
+      if (sNorm(state.channels[i].name).indexOf(qq) !== -1) { res.push(state.channels[i]); }
+    }
+    state.view = res;
+    title.textContent = res.length ? (res.length >= 48 ? '48+ résultats' : res.length + ' résultat' + (res.length > 1 ? 's' : '')) : 'Aucun résultat';
+    var html = '';
+    for (var j = 0; j < res.length; j++) {
+      var ch = res[j], fav = isFav(ch.url);
+      var initial = (ch.name || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '#';
+      html += '<div class="chan focusable' + (fav ? ' is-fav' : '') + '" data-i="' + j + '">' +
+        '<div class="chan-logo">' + (ch.logo ? '<img src="' + esc(logoSrc(ch.logo)) + '" loading="lazy" onerror="this.style.display=\'none\'">' : esc(initial)) + '</div>' +
+        '<div class="chan-main"><div class="chan-name">' + esc(ch.name) + '</div>' +
+        '<div class="chan-group">' + esc(ch.group || '') + '</div></div>' +
+        '<div class="chan-fav">&#9829;</div></div>';
+    }
+    box.innerHTML = html;
+  }
+  function searchResultEls() { return [].slice.call($('search-results').getElementsByClassName('chan')); }
+  function buildSearchGrid() {
+    var grid = [[].slice.call($('menu').getElementsByClassName('menu-item'))];
+    var kbRows = $('search-kb').getElementsByClassName('kb-row');
+    for (var i = 0; i < kbRows.length; i++) { grid.push([].slice.call(kbRows[i].getElementsByClassName('kb-key'))); }
+    state.chanRowStart = grid.length;
+    var rows = groupChannelRows(searchResultEls());
+    for (var r = 0; r < rows.length; r++) { grid.push(rows[r]); }
+    state.grid = grid;
+  }
+  function renderSearch() {
+    state.screen = 'search'; state.tab = 'search';
+    if (state.query === undefined) { state.query = ''; }
+    clearAllFocus();
+    hide($('home')); hide($('browse')); hide($('setup')); show($('search'));
+    $('search-query').textContent = state.query;
+    renderMenu(); renderKb(); renderSearchResults(); buildSearchGrid();
+    focus(1, 0);
+  }
+  function activateSearch() {
+    var el = currentEl(); if (!el) { return; }
+    if (state.r === 0) { selectTab(el.getAttribute('data-tab')); return; }
+    if (hasClass(el, 'kb-key')) { searchType(el.getAttribute('data-k')); return; }
+    if (hasClass(el, 'chan')) { var i = +el.getAttribute('data-i'); state.playIndex = i; openChannel(i); }
+  }
+  function scrollSearch(el) {
+    if (!el) { return; }
+    var box = $('search'), er = el.getBoundingClientRect(), br = box.getBoundingClientRect();
+    var margin = br.height * 0.18;
+    if (er.bottom > br.bottom - margin) { box.scrollTop += (er.bottom - (br.bottom - margin)); }
+    else if (er.top < br.top + margin) { box.scrollTop -= ((br.top + margin) - er.top); }
   }
 
   // ---------- Accueil ----------
@@ -524,6 +615,7 @@
     var el = currentEl();
     if (state.screen === 'setup') { scrollSetup(el); return; }
     if (state.screen === 'home') { scrollHome(el); return; }
+    if (state.screen === 'search') { scrollSearch(el); return; }
     if (state.screen !== 'browse') { return; }
     if (el && hasClass(el, 'group-chip')) { scrollGroupbar(el); return; }
     if (!el || !hasClass(el, 'chan')) { setTransform($('channels'), 'translateY(0)'); return; }
@@ -593,6 +685,7 @@
     state.editing = false;
     state.tab = tab;
     if (tab === 'home') { renderHome(); return; }
+    if (tab === 'search') { renderSearch(); return; }
     if (tab === 'settings') { openSetup('manage'); return; }
     // Les catégories diffèrent par type : on repart sur « Tous » en changeant de type.
     if (changedType) { state.group = 'Tous'; }
@@ -905,6 +998,7 @@
     state.layer = 'none';
     // refléter un éventuel changement de favori dans l'écran d'où on vient
     if (state.screen === 'home') { renderHome(); return; }
+    if (state.screen === 'search') { renderSearch(); return; }
     renderChannels(); buildBrowseGrid();
     var el = currentEl(); if (el) { addClass(el, 'focused'); }
   }
@@ -1263,6 +1357,14 @@
       else if (is(k, KEY.DOWN)) { move(1, 0); }
       else if (is(k, KEY.OK)) { activateHome(); }
       else if (is(k, KEY.BACK)) { try { window.close(); } catch (e) {} }
+      else { handled = false; }
+    } else if (state.screen === 'search') {
+      if (is(k, KEY.LEFT)) { move(0, -1); }
+      else if (is(k, KEY.RIGHT)) { move(0, 1); }
+      else if (is(k, KEY.UP)) { move(-1, 0); }
+      else if (is(k, KEY.DOWN)) { move(1, 0); }
+      else if (is(k, KEY.OK)) { activateSearch(); }
+      else if (is(k, KEY.BACK)) { if (state.r === 0) { selectTab('home'); } else { focus(0, TABS.indexOf('search')); } }
       else { handled = false; }
     } else { // browse
       if (is(k, KEY.LEFT)) { move(0, -1); }

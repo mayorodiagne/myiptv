@@ -246,6 +246,23 @@ html, body {
 .home-fav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2rem; align-content: start; }
 .home-empty { font-size: 2.4rem; color: #8c8c8c; max-width: 90rem; line-height: 1.4; }
 
+/* ---------- Recherche ---------- */
+.search { position: absolute; top: 11rem; left: 0; right: 0; bottom: 0; overflow-y: auto; overflow-x: hidden; padding: 0 6rem 6rem; }
+.search-head { padding: 2.4rem 0 1.8rem; }
+.search-label { font-size: 2.4rem; color: #b3b3b3; font-weight: 600; margin-bottom: 1rem; }
+.search-query { min-height: 5.2rem; font-size: 3.4rem; font-weight: 800; letter-spacing: .1rem;
+  border-bottom: .3rem solid rgba(255,255,255,.18); padding-bottom: .6rem; color: #fff; }
+.search-query:empty::before { content: "|"; color: #e50914; animation: caret 1s steps(1) infinite; }
+@keyframes caret { 50% { opacity: 0; } }
+.search-kb { display: flex; flex-direction: column; gap: 1.2rem; margin: 1.4rem 0 2.6rem; }
+.kb-row { display: flex; gap: 1.2rem; }
+.kb-key { min-width: 6.4rem; height: 6.4rem; padding: 0 1.4rem; border-radius: 1rem; background: #191921;
+  display: flex; align-items: center; justify-content: center; font-size: 2.6rem; font-weight: 700; color: #d8d8d8; }
+.kb-key.kb-wide { flex: 1 1 auto; }
+.kb-key.focused { background: #e50914; color: #fff; transform: scale(1.06); }
+.search-results-title { font-size: 2.2rem; color: #9a9aa2; margin: 0 0 1.4rem; }
+.search-results { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2rem; align-content: start; }
+
 /* Infos abonnement dans les Réglages */
 .sub-box { margin-top: 3.2rem; }
 .sub-box .sub-box-title { font-size: 2.2rem; font-weight: 700; margin-bottom: 1.2rem; }
