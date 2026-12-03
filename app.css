@@ -58,10 +58,10 @@ html, body {
 .channels-wrap { position: absolute; top: 9.4rem; left: 0; right: 0; bottom: 0; overflow: hidden; }
 .channels {
   padding: 1rem 6rem 6rem; transition: transform .2s ease-out;
-  display: flex; flex-wrap: wrap; align-content: flex-start;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 2rem; align-content: start;
 }
 .chan {
-  position: relative; width: 34rem; height: 13rem; margin: 0 2rem 2rem 0;
+  position: relative; width: auto; height: 13rem; margin: 0;
   border-radius: 1.2rem; overflow: hidden; background: #191921;
   display: flex; align-items: center; padding: 1.6rem;
   transition: transform .15s ease-out, box-shadow .15s;

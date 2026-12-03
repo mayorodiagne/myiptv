@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.5';
+  var VERSION = '1.1.6';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -139,6 +139,9 @@
   var WORKER = 'https://myiptv-proxy.mayoro.workers.dev';
   function proxyM3U(url) { return WORKER + '/?u=' + encodeURIComponent(url); }
   function proxyStream(url) { return url; }
+  // Les logos des chaînes sont souvent en http : sur une page https, une image http
+  // est bloquée (contenu mixte). On les fait passer par le proxy https pour les afficher.
+  function logoSrc(u) { return /^http:\/\//i.test(u) ? WORKER + '/?u=' + encodeURIComponent(u) : u; }
 
   // ---------- Journal de diagnostic ----------
   // Garde un tampon en mémoire (window.MyIPTV.logs) ET, si l'app est servie depuis
@@ -315,7 +318,7 @@
       var ch = favorites[i];
       var initial = (ch.name || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '#';
       html += '<div class="chan is-fav focusable" data-i="' + i + '">' +
-        '<div class="chan-logo">' + (ch.logo ? '<img src="' + esc(ch.logo) + '" onerror="this.style.display=\'none\'">' : esc(initial)) + '</div>' +
+        '<div class="chan-logo">' + (ch.logo ? '<img src="' + esc(logoSrc(ch.logo)) + '" loading="lazy" onerror="this.style.display=\'none\'">' : esc(initial)) + '</div>' +
         '<div class="chan-main"><div class="chan-name">' + esc(ch.name) + '</div>' +
         '<div class="chan-group">' + esc(ch.group || '') + '</div></div>' +
         '<div class="chan-fav">&#9829;</div></div>';
@@ -458,7 +461,7 @@
       var fav = isFav(ch.url);
       var initial = (ch.name || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '#';
       html += '<div class="chan focusable' + (fav ? ' is-fav' : '') + '" data-i="' + i + '">' +
-        '<div class="chan-logo">' + (ch.logo ? '<img src="' + esc(ch.logo) + '" onerror="this.style.display=\'none\'">' : esc(initial)) + '</div>' +
+        '<div class="chan-logo">' + (ch.logo ? '<img src="' + esc(logoSrc(ch.logo)) + '" loading="lazy" onerror="this.style.display=\'none\'">' : esc(initial)) + '</div>' +
         '<div class="chan-main"><div class="chan-name">' + esc(ch.name) + '</div>' +
         '<div class="chan-group">' + esc(ch.group || '') + '</div></div>' +
         '<div class="chan-num">' + (ch.num || (i + 1)) + '</div>' +
