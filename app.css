@@ -114,6 +114,13 @@ html, body {
 .inp.editing { border-color: #e50914; box-shadow: 0 0 0 .3rem rgba(229,9,20,.35); }
 /* Champs URL/serveur : police plus compacte pour afficher beaucoup plus de caractères. */
 #m-url, #x-host { font-size: 2rem; letter-spacing: -0.02rem; }
+/* URL M3U : zone multi-lignes qui affiche TOUTE l'URL (retour à la ligne), pour
+   qu'on voie d'un coup d'œil qu'elle est complète (rien n'est coupé). */
+.inp-url {
+  height: auto; min-height: 10rem; padding: 1.4rem 2.2rem; line-height: 1.45;
+  white-space: pre-wrap; word-break: break-all; overflow-wrap: break-word;
+  resize: none; font-family: inherit;
+}
 
 .setup-actions { display: flex; margin-top: 1rem; }
 .quality-box { margin-top: 3.2rem; }
