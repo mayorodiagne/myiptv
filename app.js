@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.1';
+  var VERSION = '1.1.2';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -139,6 +139,34 @@
   var WORKER = 'https://myiptv-proxy.mayoro.workers.dev';
   function proxyM3U(url) { return WORKER + '/?u=' + encodeURIComponent(url); }
   function proxyStream(url) { return url; }
+
+  // ---------- Journal de diagnostic ----------
+  // Garde un tampon en mémoire (window.MyIPTV.logs) ET, si l'app est servie depuis
+  // le Mac, envoie chaque ligne à /log. Les URLs sont anonymisées (identifiants retirés)
+  // pour ne jamais faire fuiter d'identifiants dans un journal.
+  var DBG = [];
+  function redact(u) {
+    if (!u) { return u; }
+    try {
+      return String(u)
+        .replace(/(username=)[^&]*/ig, '$1***')
+        .replace(/(password=)[^&]*/ig, '$1***')
+        .replace(/(:\/\/[^/]+\/)[^/]+\/[^/]+\/(\d+)/, '$1***/***/$2'); // Xtream .../user/pass/id
+    } catch (e) { return '?'; }
+  }
+  function dbg(tag, data) {
+    var line = { t: Date.now(), tag: tag };
+    if (data) { for (var k in data) { if (data.hasOwnProperty(k)) { line[k] = data[k]; } } }
+    DBG.push(line); if (DBG.length > 400) { DBG.shift(); }
+    // N'envoie à /log que si l'app est servie en local (Mac) : en prod github.io, rien.
+    if (/github\.io$/i.test(location.hostname)) { return; }
+    try {
+      var x = new XMLHttpRequest();
+      x.open('POST', 'log', true);           // relatif : seul le Mac hôte le reçoit
+      x.setRequestHeader('Content-Type', 'text/plain');
+      x.send(JSON.stringify(line));
+    } catch (e) {}
+  }
 
   function xhrText(url, cb) {
     var x = new XMLHttpRequest();
@@ -625,10 +653,17 @@
     else if (video && 'webkitDroppedFrameCount' in video) { dropped = video.webkitDroppedFrameCount; total = video.webkitDecodedFrameCount; }
     return { dropped: dropped, total: total, width: video ? video.videoWidth : 0, height: video ? video.videoHeight : 0 };
   }
+  var lastStatLog = 0;
   function updateStats() {
     var q = quality();
     $('player-time').textContent = fmt(video.currentTime) + (isFinite(video.duration) ? ' / ' + fmt(video.duration) : '');
     $('player-stats').textContent = (q.width ? q.width + '×' + q.height + ' · ' : '') + 'img perdues ' + q.dropped + '/' + q.total;
+    var now = Date.now();
+    if (now - lastStatLog >= 5000) {
+      lastStatLog = now;
+      var buf = 0; try { if (video.buffered && video.buffered.length) { buf = Math.round(video.buffered.end(video.buffered.length - 1) - video.currentTime); } } catch (e) {}
+      dbg('stat', { w: q.width, h: q.height, dropped: q.dropped, total: q.total, bufS: buf, rec: reconnecting ? 1 : 0 });
+    }
   }
 
   function currentChannel() { return state.view[state.playIndex] || null; }
@@ -664,15 +699,16 @@
     reconnecting = false; reconnectTries = 0; stalledFor = 0; lastT = 0;
     var kind = forceKind || streamKind(rawUrl);
     state.playProxied = proxied; state.playRaw = rawUrl; state.playKind = kind;
+    dbg('play', { url: redact(rawUrl), kind: kind, mode: qualityPref(), forced: !!forceKind });
 
     // Mode « Qualité max » : lecteur natif de la TV = décodage MATÉRIEL (4K/HEVC).
     // Si le natif échoue, le gestionnaire d'erreur bascule vers un moteur MSE.
-    if (qualityPref() === 'max' && !forceKind) { engine = engineNative(proxied, rawUrl, kind); return; }
+    if (qualityPref() === 'max' && !forceKind) { dbg('engine', { e: 'native', mode: 'max' }); engine = engineNative(proxied, rawUrl, kind); return; }
 
-    if (kind === 'ts' && window.mpegts && window.mpegts.isSupported()) { engine = engineTs(proxied, rawUrl); return; }
-    if (kind === 'hls' && window.Hls && window.Hls.isSupported()) { engine = engineHls(proxied, rawUrl); return; }
+    if (kind === 'ts' && window.mpegts && window.mpegts.isSupported()) { dbg('engine', { e: 'mpegts' }); engine = engineTs(proxied, rawUrl); return; }
+    if (kind === 'hls' && window.Hls && window.Hls.isSupported()) { dbg('engine', { e: 'hls.js' }); engine = engineHls(proxied, rawUrl); return; }
     // Repli : lecture native (la TV VIDAA lit le HLS, parfois le TS, en matériel).
-    engine = engineNative(proxied, rawUrl, kind);
+    dbg('engine', { e: 'native', kind: kind }); engine = engineNative(proxied, rawUrl, kind);
   }
 
   // Bascule automatique vers l'autre moteur si le format a été mal deviné
@@ -704,8 +740,15 @@
       fragLoadingMaxRetry: 15, fragLoadingRetryDelay: 600, fragLoadingMaxRetryTimeout: 20000,
       nudgeMaxRetry: 15, appendErrorMaxRetry: 10
     });
+    try {
+      hls.on(window.Hls.Events.LEVEL_SWITCHED, function (ev, d) {
+        var lv = hls.levels && hls.levels[d.level]; if (!lv) { return; }
+        dbg('hls-level', { idx: d.level, w: lv.width, h: lv.height, kbps: Math.round((lv.bitrate || 0) / 1000), n: hls.levels.length });
+      });
+    } catch (e) {}
     hls.on(window.Hls.Events.ERROR, function (ev, data) {
       if (data) { lastError = 'hls ' + data.type + '/' + data.details + (data.response && data.response.code ? ' (' + data.response.code + ')' : ''); }
+      if (data) { dbg('err', { e: 'hls', type: data.type, det: data.details, fatal: !!data.fatal, code: data.response && data.response.code }); }
       if (!data || !data.fatal) { return; }  // non-fatale : hls.js gère/réessaie seul
       var d = (data.details || '') + '';
       // Format non-HLS (on lui a donné du TS brut) => bascule vers mpegts.js.
@@ -729,8 +772,20 @@
         liveBufferLatencyMinRemain: 1.0, lazyLoad: false, autoCleanupSourceBuffer: true,
         reuseRedirectedURL: true }
     );
+    try {
+      player.on(window.mpegts.Events.MEDIA_INFO, function (mi) {
+        dbg('mediainfo', { w: mi.width, h: mi.height, vcodec: mi.videoCodec, acodec: mi.audioCodec,
+          vkbps: mi.videoDataRate, akbps: mi.audioDataRate, fps: mi.fps, mime: mi.mimeType });
+      });
+      var lastStat = 0;
+      player.on(window.mpegts.Events.STATISTICS_INFO, function (s) {
+        var now = Date.now(); if (now - lastStat < 5000) { return; } lastStat = now;
+        dbg('mpegts-stat', { speedKbps: Math.round(s.speed), dropped: s.droppedFrames, decoded: s.decodedFrames });
+      });
+    } catch (e) {}
     player.on(window.mpegts.Events.ERROR, function (type, detail) {
       lastError = 'mpegts ' + type + '/' + detail;
+      dbg('err', { e: 'mpegts', type: type, detail: detail });
       // Erreur de média (démux/codec) => le flux est peut-être du HLS : bascule.
       if (type === window.mpegts.ErrorTypes.MEDIA_ERROR && switchEngine(proxied, rawUrl, 'ts')) { return; }
       showReconnect(); hardReconnect(proxied, rawUrl, 'ts');
@@ -774,6 +829,7 @@
 
   function hardReconnect(proxied, rawUrl, kind) {
     reconnectTries++;
+    dbg('reconnect', { kind: kind, tries: reconnectTries, last: lastError });
     if (reconnectTries > 20) { setPlayerState('Flux interrompu — vérifie la connexion', true); return; }
     var delay = Math.min(8000, 600 * reconnectTries);
     setTimeout(function () {
@@ -793,7 +849,7 @@
       var t = video.currentTime;
       if (lastT >= 0 && Math.abs(t - lastT) < 0.02) {
         stalledFor += 1;
-        if (stalledFor === 2) { showReconnect(); }
+        if (stalledFor === 2) { dbg('stall', { kind: kind, at: Math.round(t) }); showReconnect(); }
         if (stalledFor >= 8) { stalledFor = 0; hardReconnect(proxied, rawUrl, kind); }
       } else {
         stalledFor = 0; clearReconnect();
@@ -1262,6 +1318,7 @@
   // Accès lecture seule pour les tests.
   window.MyIPTV = {
     version: VERSION,
+    logs: function () { return DBG.slice(); },
     state: function () {
       var el = currentEl();
       return {
