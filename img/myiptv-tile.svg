@@ -6,7 +6,7 @@
   </defs>
   <rect width="400" height="400" fill="#a3000b"/>
   <rect width="400" height="400" fill="url(#g)"/>
-  <polygon points="158,118 158,252 272,185" fill="#ffffff"/>
-  <text x="200" y="300" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="72" fill="#ffffff">MY</text>
-  <text x="200" y="356" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="54" fill="#ffd7d9">IPTV</text>
+  <polygon points="165,96 165,214 268,155" fill="#ffffff"/>
+  <text x="200" y="285" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="60" fill="#ffffff">DIAGNE</text>
+  <text x="200" y="345" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="56" fill="#ffd7d9">IPTV</text>
 </svg>
