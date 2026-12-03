@@ -243,7 +243,7 @@ html, body {
 .home-sub-note { font-size: 2rem; color: #8c8c8c; width: 100%; }
 
 .home-section-title { font-size: 3rem; font-weight: 800; margin: 0 0 1.8rem; }
-.home-fav { display: flex; flex-wrap: wrap; align-content: flex-start; }
+.home-fav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2rem; align-content: start; }
 .home-empty { font-size: 2.4rem; color: #8c8c8c; max-width: 90rem; line-height: 1.4; }
 
 /* Infos abonnement dans les Réglages */
