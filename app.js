@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.2';
+  var VERSION = '1.3.3';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -521,6 +521,72 @@
     for (var i = 0; i < hist.length; i++) { chs.push(hist[i].ch); }
     closeRecents(true);
     playFromList(chs, state.recentsI);
+  }
+
+  // ---------- Capacités du fournisseur : programmes (EPG) et replay ----------
+  // Interroge l'API Xtream depuis la TV et n'affiche QUE des compteurs / titres : jamais d'identifiants.
+  function b64txt(v) { try { return decodeURIComponent(escape(atob(v || ''))); } catch (e) { return v || ''; } }
+  function streamIdOf(url) { var m = /\/(\d+)(?:\.[a-z0-9]+)?(?:\?.*)?$/i.exec(url || ''); return m ? m[1] : null; }
+  function hm(unix) { var d = new Date(parseInt(unix, 10) * 1000); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
+  function checkProvider() {
+    var creds = null;
+    for (var i = 0; i < sources.length && !creds; i++) { creds = accountCreds(sources[i]); }
+    var lines = [];
+    function out(t) { lines.push(t); $('modal-body').textContent = lines.join('\n'); }
+    $('modal-title').textContent = 'Programmes & replay';
+    state.modalReturn = 'none'; state.layer = 'modal';
+    addClass($('modal'), 'open'); addClass($('modal-close'), 'focused');
+    if (!creds) { out('Ta playlist n’est pas un abonnement Xtream : impossible de demander au fournisseur.'); return; }
+    var api = creds.host + '/player_api.php?username=' + encodeURIComponent(creds.user) + '&password=' + encodeURIComponent(creds.pass);
+    out('Interrogation du fournisseur… (peut prendre 10 à 30 s)');
+    xhrText(proxyM3U(api + '&action=get_live_streams'), function (err, text) {
+      var list = null;
+      if (!err) { try { list = JSON.parse(text); } catch (e) { err = new Error('réponse illisible'); } }
+      if (err || !list || !list.length) { out('✗ Liste des chaînes : ' + redact(err ? err.message : 'vide')); return; }
+      var arch = [], epg = 0, maxDays = 0;
+      for (var j = 0; j < list.length; j++) {
+        var c = list[j];
+        if (c.epg_channel_id) { epg++; }
+        if (String(c.tv_archive) === '1') { arch.push(c); maxDays = Math.max(maxDays, parseInt(c.tv_archive_duration, 10) || 0); }
+      }
+      lines = [];
+      out('Chaînes en direct : ' + list.length);
+      out('');
+      out('📺 PROGRAMMES (EPG)');
+      out('  Chaînes avec un identifiant de guide : ' + epg + ' / ' + list.length);
+      out('');
+      out('⏪ REPLAY / REVOIR DEPUIS LE DÉBUT');
+      if (arch.length) {
+        out('  ✓ ' + arch.length + ' chaînes avec replay, jusqu’à ' + maxDays + ' jour(s) en arrière');
+        var names = [];
+        for (var a = 0; a < arch.length && names.length < 8; a++) { names.push(arch[a].name); }
+        out('  Exemples : ' + names.join(', '));
+      } else {
+        out('  ✗ Aucune chaîne avec replay chez ce fournisseur');
+      }
+      // Test réel du guide sur une chaîne : celle en cours si possible, sinon une chaîne avec replay / EPG.
+      var sid = null, sname = '';
+      var cur = state.nowCh;
+      if (cur && streamIdOf(cur.url)) { sid = streamIdOf(cur.url); sname = cur.name; }
+      if (!sid) {
+        var pick = arch[0] || null;
+        for (var b = 0; !pick && b < list.length; b++) { if (list[b].epg_channel_id) { pick = list[b]; } }
+        if (pick) { sid = String(pick.stream_id); sname = pick.name; }
+      }
+      if (!sid) { return; }
+      out('');
+      out('Test du guide sur « ' + sname + ' »…');
+      xhrText(proxyM3U(api + '&action=get_short_epg&stream_id=' + encodeURIComponent(sid) + '&limit=4'), function (e2, t2) {
+        lines.pop();
+        var d = null; if (!e2) { try { d = JSON.parse(t2); } catch (x) {} }
+        var l = d && d.epg_listings ? d.epg_listings : [];
+        if (!l.length) { out('  ✗ Pas de programme renvoyé pour « ' + sname + ' »'); return; }
+        out('  ✓ Guide reçu pour « ' + sname + ' » :');
+        for (var q = 0; q < l.length; q++) {
+          out('    ' + hm(l[q].start_timestamp) + '–' + hm(l[q].stop_timestamp) + '  ' + b64txt(l[q].title));
+        }
+      });
+    });
   }
 
   // ---------- Testeur de touches ----------
@@ -1428,7 +1494,7 @@
     if ($('home-name-input')) { grid.push([$('home-name-input')]); }
     var dels = [].slice.call($('sources-list').getElementsByClassName('src-del'));
     for (var k = 0; k < dels.length; k++) { grid.push([dels[k]]); }
-    if ($('key-test')) { grid.push([$('key-test')]); }
+    if ($('key-test')) { grid.push([$('key-test'), $('epg-test')]); }
     if ($('setup-tips')) { grid.push([$('setup-tips')]); }   // astuces : focusable pour pouvoir y défiler
     state.grid = grid;
   }
@@ -1500,6 +1566,8 @@
       setSetupMode(el.getAttribute('data-mode')); buildSetupGrid(); focus(0, state.c);
     } else if (hasClass(el, 'inp')) {
       startEdit(el);
+    } else if (el.id === 'epg-test') {
+      checkProvider();
     } else if (el.id === 'key-test') {
       openKeyTest();
     } else if (el.id === 'test-nomac') {

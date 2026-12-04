@@ -295,4 +295,4 @@ html, body {
 .tip-key { font-size: 2rem; font-weight: 700; color: #fff; background: #23232e; border-radius: .8rem; padding: .3rem 1.2rem; align-self: start; }
 .tip-txt { font-size: 2rem; color: #c8c8cf; align-self: center; }
 .tips-note { margin-top: 1.6rem; font-size: 1.8rem; color: #8c8c8c; }
-#key-test { margin-top: 2.4rem; display: inline-flex; }
+.setup-tools { margin-top: 2.4rem; display: flex; gap: 2rem; flex-wrap: wrap; }
