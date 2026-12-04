@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.4.2';
+  var VERSION = '1.4.3';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -49,7 +49,7 @@
   }
 
   // ---------- Stockage ----------
-  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history', archive: 'myiptv.archive' };
+  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history', archive: 'myiptv.archive', replayFmt: 'myiptv.replayFmt' };
   var DEFAULT_WELCOME = 'Diagne Family IPTV';
   // Certains webviews TV (VIDAA sideload) ne conservent pas le localStorage entre
   // deux ouvertures. On double donc chaque écriture avec un cookie longue durée,
@@ -748,11 +748,14 @@
         var st = tsStart(prog, offs[o]), mins = durs[d];
         var base = c.host + '/timeshift/' + u + '/' + pw + '/' + mins + '/' + st + '/' + sid;
         var tag = (d ? 'écoulé' : 'entier') + '·' + (o ? 'UTC' : 'serveur');
+        out.push({ f: 'php', url: c.host + '/streaming/timeshift.php?username=' + u + '&password=' + pw + '&stream=' + sid + '&start=' + st + '&duration=' + mins, tag: tag, at: st, mins: mins });
         out.push({ f: 'ts', url: base + '.ts', tag: tag, at: st, mins: mins });
         out.push({ f: 'm3u8', url: base + '.m3u8', tag: tag, at: st, mins: mins });
-        out.push({ f: 'php', url: c.host + '/streaming/timeshift.php?username=' + u + '&password=' + pw + '&stream=' + sid + '&start=' + st + '&duration=' + mins, tag: tag, at: st, mins: mins });
       }
     }
+    // Le format qui a déjà marché chez ce fournisseur passe en tête.
+    var pref = load(SK.replayFmt, '');
+    if (pref) { out.sort(function (a, b) { return ((b.f + '|' + b.tag) === pref) - ((a.f + '|' + a.tag) === pref); }); }
     return out;
   }
   // Sonde une adresse via le worker (https) : statut HTTP + premiers octets, puis coupe.
@@ -760,7 +763,7 @@
   function probeUrl(url, cb) {
     var x = new XMLHttpRequest(), done = false;
     function fin(ok, info) { if (done) { return; } done = true; clearTimeout(tm); try { x.abort(); } catch (e) {} cb(ok, info); }
-    var tm = setTimeout(function () { fin(false, 'délai'); }, 7000);
+    var tm = setTimeout(function () { fin(false, 'délai'); }, 15000);
     x.open('GET', proxyM3U(url), true);
     x.onreadystatechange = function () {
       if (x.readyState >= 2 && (x.status < 200 || x.status >= 300)) { fin(false, 'HTTP ' + x.status); return; }
@@ -1526,8 +1529,10 @@
       var t = video.currentTime;
       if (lastT >= 0 && Math.abs(t - lastT) < 0.02) {
         stalledFor += 1;
-        if (stalledFor === 2) { dbg('stall', { kind: kind, at: Math.round(t) }); showReconnect(); }
-        if (stalledFor >= 8) { stalledFor = 0; hardReconnect(proxied, rawUrl, kind); }
+        if (stalledFor === 2) { dbg('stall', { kind: kind, at: Math.round(t) }); if (state.replay && !state.replay.started) { setBusy(true, 'Démarrage du replay…'); } else { showReconnect(); } }
+        // Un replay met souvent 10-20 s à démarrer côté serveur : on patiente plus avant de relancer.
+        var limit = (state.replay && !state.replay.started) ? 30 : 8;
+        if (stalledFor >= limit) { stalledFor = 0; hardReconnect(proxied, rawUrl, kind); }
       } else {
         stalledFor = 0; clearReconnect();
       }
@@ -2055,6 +2060,13 @@
     video.addEventListener('playing', function () {
       clearReconnect(); setBusy(false); setPlayerState('Lecture');
       if (state.layer === 'player') { showPlayerUi(); }
+      if (state.replay && state.replay.variants.length && !state.replay.started) {
+        var rv = state.replay.variants[state.replay.vi];
+        state.replay.started = true;
+        save(SK.replayFmt, rv.f + '|' + rv.tag);              // la prochaine fois, ce format d'abord
+        dbg('replay-ok', { f: rv.f, cas: rv.tag });
+        setPlayerState('Replay depuis ' + hm(state.replay.prog.start));
+      }
       if (state.histPending) {
         var c = state.histPending; state.histPending = null;
         clearTimeout(histTimer);
