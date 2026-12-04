@@ -267,3 +267,31 @@ html, body {
 .sub-box { margin-top: 3.2rem; }
 .sub-box .sub-box-title { font-size: 2.2rem; font-weight: 700; margin-bottom: 1.2rem; }
 .sub-box .home-sub { margin-bottom: 0; }
+
+/* ---------- Dernières chaînes regardées (panneau) ---------- */
+.recents { position: fixed; left: 0; right: 0; bottom: 0; z-index: 57; padding: 3.2rem 5rem 2.6rem;
+  background: linear-gradient(0deg, rgba(8,12,24,.97) 0%, rgba(8,12,24,.94) 78%, rgba(8,12,24,0) 100%); }
+.recents-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 2rem; }
+.recents-title { font-size: 3.2rem; font-weight: 800; color: #fff; }
+.recents-clock { font-size: 2.8rem; color: #c8ccd6; }
+.recents-viewport { overflow: hidden; padding: .8rem 0 1rem; }
+.recents-row { display: flex; gap: 2rem; transition: transform .2s ease-out; }
+.rec-card { flex: 0 0 30rem; height: 22rem; border-radius: 1.4rem; background: #191f33; padding: 1.8rem;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  border: .4rem solid transparent; transition: transform .15s ease-out, border-color .15s; }
+.rec-card .chan-logo { width: 11rem; height: 8.5rem; margin: 0 0 1.4rem; background-color: transparent; }
+.rec-name { font-size: 2.4rem; font-weight: 700; color: #fff; line-height: 1.2; max-height: 5.8rem; overflow: hidden; word-break: break-word; }
+.rec-when { font-size: 1.9rem; color: #9aa3b8; margin-top: .6rem; }
+.rec-card.is-current .rec-when { color: #e50914; font-weight: 700; }
+.rec-card.focused { border-color: #fff; transform: scale(1.05); background: #26304d; }
+.recents-empty { font-size: 2.4rem; color: #9aa3b8; padding: 3rem 0; }
+.recents-hint { margin-top: 1.6rem; text-align: center; font-size: 2.2rem; color: #c8ccd6; }
+
+/* ---------- Astuces télécommande ---------- */
+.tips { margin-top: 3.6rem; padding: 2.6rem 3rem; border-radius: 1.4rem; background: #15151d; border: .3rem solid transparent; }
+.tips.focused { border-color: rgba(255,255,255,.35); }
+.tips-title { font-size: 2.6rem; font-weight: 800; margin-bottom: 1.6rem; }
+.tips-grid { display: grid; grid-template-columns: max-content 1fr; column-gap: 2.6rem; row-gap: 1rem; }
+.tip-key { font-size: 2rem; font-weight: 700; color: #fff; background: #23232e; border-radius: .8rem; padding: .3rem 1.2rem; align-self: start; }
+.tip-txt { font-size: 2rem; color: #c8c8cf; align-self: center; }
+.tips-note { margin-top: 1.6rem; font-size: 1.8rem; color: #8c8c8c; }

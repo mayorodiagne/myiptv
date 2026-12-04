@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.2.3';
+  var VERSION = '1.3.0';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -14,7 +14,8 @@
     PLAYPAUSE: [415, 19, 10252, 179],
     STOP: [413, 178],
     FF: [417, 228], RW: [412, 227],
-    RED: [403], GREEN: [404], YELLOW: [405], BLUE: [406]
+    RED: [403], GREEN: [404], YELLOW: [405], BLUE: [406],
+    ZERO: [48, 96]
   };
   var KEY_NAMES = {
     ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13,
@@ -39,7 +40,7 @@
   }
 
   // ---------- Stockage ----------
-  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome' };
+  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history' };
   var DEFAULT_WELCOME = 'Diagne Family IPTV';
   // Certains webviews TV (VIDAA sideload) ne conservent pas le localStorage entre
   // deux ouvertures. On double donc chaque écriture avec un cookie longue durée,
@@ -385,6 +386,165 @@
     return JOURS[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()] + ' ' + d.getFullYear();
   }
 
+  // ---------- Historique : dernières chaînes regardées ----------
+  // Stockage COMPACT (doit tenir dans le cookie de secours ~4 Ko) : pour chaque chaîne,
+  // une empreinte de son URL (k), son nom (n) et l'heure (t, en minutes). Aucune URL
+  // ni identifiant n'est stocké ; la chaîne complète est retrouvée dans la playlist.
+  var HIST_MAX = 20, histTimer = null;
+  var histList = load(SK.history, []);
+  if (!(histList instanceof Array)) { histList = []; }
+  function urlHash(s) {
+    var h = 5381; s = String(s || '');
+    for (var i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; }
+    return (h >>> 0).toString(36);
+  }
+  function recordHistory(ch) {
+    if (!ch || !ch.url) { return; }
+    var k = urlHash(ch.url), list = [];
+    for (var i = 0; i < histList.length; i++) { if (histList[i].k !== k) { list.push(histList[i]); } }
+    list.unshift({ k: k, n: ch.name || '', t: Math.round(Date.now() / 60000) });
+    histList = list.slice(0, HIST_MAX);
+    save(SK.history, histList);
+  }
+  // Retrouve les chaînes de l'historique dans la playlist chargée (filtre d'abord par nom = rapide).
+  function resolveHistory() {
+    if (!histList.length) { return []; }
+    var byName = {}, i, found = {};
+    for (i = 0; i < histList.length; i++) { byName[histList[i].n] = true; }
+    var pools = [state.channels, favorites];
+    for (var p = 0; p < pools.length; p++) {
+      for (i = 0; i < pools[p].length; i++) {
+        var c = pools[p][i];
+        if (!byName[c.name]) { continue; }
+        var k = urlHash(c.url);
+        if (!found[k]) { found[k] = c; }
+      }
+    }
+    var out = [];
+    for (i = 0; i < histList.length; i++) { var ch = found[histList[i].k]; if (ch) { out.push({ ch: ch, t: histList[i].t }); } }
+    return out;
+  }
+  function fmtAgo(t) {
+    var d = Math.round(Date.now() / 60000) - t;
+    if (d < 1) { return 'à l’instant'; }
+    if (d < 60) { return 'il y a ' + d + ' min'; }
+    if (d < 1440) { return 'il y a ' + Math.floor(d / 60) + ' h'; }
+    return 'il y a ' + Math.floor(d / 1440) + ' j';
+  }
+  function chanCardInner(ch) {
+    var initial = (ch.name || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '#';
+    return '<div class="chan-logo">' + (ch.logo ? '<img src="' + esc(logoSrc(ch.logo)) + '" loading="lazy" onerror="this.style.display=\'none\'">' : esc(initial)) + '</div>';
+  }
+  function playFromList(list, idx) { if (!list || !list[idx]) { return; } state.view = list; openChannel(idx); }
+
+  // Touche bleue / 0 : en lecture = chaîne précédente ; ailleurs = reprendre la dernière regardée.
+  function goPrevious() {
+    var inPlayer = hasClass($('player'), 'open');
+    var target = inPlayer ? state.prevCh : state.nowCh;
+    var hist = resolveHistory(), chs = [], i;
+    for (i = 0; i < hist.length; i++) { chs.push(hist[i].ch); }
+    if (!target) {
+      for (i = 0; i < chs.length; i++) { if (!inPlayer || !state.nowCh || chs[i].url !== state.nowCh.url) { target = chs[i]; break; } }
+    }
+    if (!target) { toast('Aucune chaîne précédente'); return; }
+    var idx = -1;
+    for (i = 0; i < chs.length; i++) { if (chs[i].url === target.url) { idx = i; break; } }
+    if (idx === -1) { chs.unshift(target); idx = 0; }
+    if (state.layer === 'recents') { closeRecents(true); }
+    if (state.layer === 'ctx') { closeCtx(true); }
+    playFromList(chs, idx);
+    toast((inPlayer ? 'Chaîne précédente : ' : 'Reprise : ') + target.name);
+  }
+
+  // Panneau « Dernières chaînes regardées » (touche verte, ou ▼ pendant la lecture).
+  function openRecents() {
+    var hist = resolveHistory();
+    state.recents = hist;
+    state.recentsReturn = state.layer;          // 'player' ou 'none'
+    state.recentsI = 0;
+    var row = $('recents-row'), html = '';
+    var cur = state.nowCh && hasClass($('player'), 'open') ? state.nowCh.url : null;
+    for (var i = 0; i < hist.length; i++) {
+      var ch = hist[i].ch, isCur = cur && ch.url === cur;
+      html += '<div class="rec-card focusable' + (isCur ? ' is-current' : '') + '" data-r="' + i + '">' + chanCardInner(ch) +
+        '<div class="rec-name">' + esc(ch.name) + '</div>' +
+        '<div class="rec-when">' + (isCur ? 'En cours' : esc(fmtAgo(hist[i].t))) + '</div></div>';
+    }
+    row.innerHTML = html;
+    if (hist.length) { hide($('recents-empty')); } else { show($('recents-empty')); }
+    var d = new Date();
+    $('recents-clock').textContent = (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+    show($('recents'));
+    state.layer = 'recents';
+    if (state.recentsReturn === 'player') { addClass($('player-ui'), 'hidden'); }
+    // En lecture, se placer sur la chaîne d'avant (la 1re est souvent celle en cours).
+    if (cur && hist.length > 1 && hist[0].ch.url === cur) { state.recentsI = 1; }
+    focusRecents(state.recentsI);
+  }
+  function focusRecents(i) {
+    var cards = $('recents-row').getElementsByClassName('rec-card');
+    if (!cards.length) { return; }
+    for (var j = 0; j < cards.length; j++) { removeClass(cards[j], 'focused'); }
+    state.recentsI = Math.max(0, Math.min(cards.length - 1, i));
+    addClass(cards[state.recentsI], 'focused');
+    // défilement horizontal : garder la carte visible
+    var row = $('recents-row'), card = cards[state.recentsI];
+    var off = Math.max(0, card.offsetLeft - row.parentNode.clientWidth / 2 + card.offsetWidth / 2);
+    setTransform(row, 'translateX(' + (-off) + 'px)');
+  }
+  function closeRecents(silent) {
+    hide($('recents'));
+    var back = state.recentsReturn || 'none';
+    state.layer = back === 'player' && hasClass($('player'), 'open') ? 'player' : 'none';
+    if (!silent && state.layer === 'player') { showPlayerUi(); }
+  }
+  function activateRecents() {
+    var hist = state.recents || [];
+    if (!hist[state.recentsI]) { return; }
+    var chs = [];
+    for (var i = 0; i < hist.length; i++) { chs.push(hist[i].ch); }
+    closeRecents(true);
+    playFromList(chs, state.recentsI);
+  }
+
+  // Astuces télécommande (Accueil + Réglages) : pour toute la famille.
+  function tipsHtml() {
+    var rows = [
+      ['◀ ▶ ▲ ▼', 'Se déplacer'],
+      ['OK', 'Valider / ouvrir'],
+      ['Retour', 'Revenir en arrière (et quitter les Réglages)'],
+      ['En lecture : ◀ ▶', 'Chaîne précédente / suivante de la liste'],
+      ['En lecture : OK', 'Menu : favori ❤, infos, récents'],
+      ['En lecture : ▼', 'Dernières chaînes regardées'],
+      ['Touche verte', 'Dernières chaînes regardées (partout)'],
+      ['Touche bleue ou 0', 'Revenir à la chaîne d’avant (ou reprendre la dernière)'],
+      ['Touche rouge', 'Ajouter / retirer des favoris (en lecture)'],
+      ['Rechercher', 'Choisis les lettres au clavier à l’écran, puis ▼ pour les résultats']
+    ];
+    var html = '<div class="tips-title">💡 Astuces télécommande</div><div class="tips-grid">';
+    for (var i = 0; i < rows.length; i++) {
+      html += '<div class="tip-key">' + esc(rows[i][0]) + '</div><div class="tip-txt">' + esc(rows[i][1]) + '</div>';
+    }
+    html += '</div><div class="tips-note">Les touches de couleur n’existent pas sur toutes les télécommandes : ▼ en lecture et la rangée « Récemment vues » de l’Accueil font la même chose.</div>';
+    return html;
+  }
+
+  function renderHomeRecents() {
+    var hist = resolveHistory().slice(0, 8), box = $('home-recents');
+    state.homeRecents = [];
+    for (var i = 0; i < hist.length; i++) { state.homeRecents.push(hist[i].ch); }
+    if (!hist.length) { box.innerHTML = ''; hide($('home-recents-title')); return; }
+    show($('home-recents-title'));
+    var html = '';
+    for (var j = 0; j < hist.length; j++) {
+      var ch = hist[j].ch;
+      html += '<div class="chan focusable" data-h="' + j + '">' + chanCardInner(ch) +
+        '<div class="chan-main"><div class="chan-name">' + esc(ch.name) + '</div>' +
+        '<div class="chan-group">' + esc(fmtAgo(hist[j].t)) + '</div></div></div>';
+    }
+    box.innerHTML = html;
+  }
+
   function renderHome() {
     state.screen = 'home';
     state.tab = 'home';
@@ -396,8 +556,10 @@
     $('home-date').textContent = homeDateStr();
     renderSubCards($('home-sub'), true);
     renderHomeFav();
+    renderHomeRecents();
+    $('home-tips').innerHTML = tipsHtml();
     buildHomeGrid();
-    if (state.grid.length > 1 && state.grid[1].length) { focus(1, 0); }
+    if (state.homeCardRows > 0) { focus(1, 0); }
     else { focus(0, TABS.indexOf('home')); }
   }
 
@@ -426,7 +588,12 @@
   function buildHomeGrid() {
     var grid = [[].slice.call($('menu').getElementsByClassName('menu-item'))];
     var rows = groupChannelRows([].slice.call($('home-fav').getElementsByClassName('chan')));
-    for (var i = 0; i < rows.length; i++) { grid.push(rows[i]); }
+    var rec = groupChannelRows([].slice.call($('home-recents').getElementsByClassName('chan')));
+    var i;
+    for (i = 0; i < rows.length; i++) { grid.push(rows[i]); }
+    for (i = 0; i < rec.length; i++) { grid.push(rec[i]); }
+    state.homeCardRows = rows.length + rec.length;
+    grid.push([$('home-tips')]);                 // astuces (focusable pour pouvoir y défiler)
     state.grid = grid;
     state.homeRowStart = 1;
   }
@@ -434,6 +601,10 @@
   function activateHome() {
     var el = currentEl(); if (!el) { return; }
     if (state.r === 0) { selectTab(el.getAttribute('data-tab')); return; }
+    if (hasClass(el, 'chan') && el.hasAttribute('data-h')) {
+      playFromList((state.homeRecents || []).slice(), +el.getAttribute('data-h'));
+      return;
+    }
     if (hasClass(el, 'chan')) {
       state.view = favorites.slice();
       openChannel(+el.getAttribute('data-i'));
@@ -981,6 +1152,11 @@
   function openChannel(i, direct) {
     var ch = state.view[i];
     if (!ch) { return; }
+    // Chaîne précédente (touche bleue) + historique (enregistré après 5 s de vraie lecture).
+    if (state.nowCh && state.nowCh.url !== ch.url) { state.prevCh = state.nowCh; }
+    state.nowCh = ch;
+    state.histPending = ch;
+    clearTimeout(histTimer);
     state.playIndex = i;
     state.layer = 'player';
     state.direct = !!direct;
@@ -1011,6 +1187,7 @@
   }
 
   function closePlayer() {
+    hide($('recents'));
     clearInterval(statsTimer); clearTimeout(uiTimer); clearInterval(watchdog);
     reconnecting = false;
     teardownEngine();
@@ -1056,6 +1233,7 @@
     else if (act === 'next') { closeCtx(true); state.layer = 'player'; zap(1); }
     else if (act === 'fav') { toggleFav(); }
     else if (act === 'info') { openInfo(); }
+    else if (act === 'recents') { closeCtx(true); state.layer = 'player'; openRecents(); }
   }
 
   function toggleFav() {
@@ -1152,6 +1330,7 @@
     renderSources();
     renderQuality();
     renderSubBox();
+    if ($('setup-tips')) { $('setup-tips').innerHTML = tipsHtml(); }
     if ($('home-name-input')) { $('home-name-input').value = load(SK.welcome, '') || ''; }
     $('setup-msg').textContent = '';
     buildSetupGrid();
@@ -1197,6 +1376,7 @@
     if ($('home-name-input')) { grid.push([$('home-name-input')]); }
     var dels = [].slice.call($('sources-list').getElementsByClassName('src-del'));
     for (var k = 0; k < dels.length; k++) { grid.push([dels[k]]); }
+    if ($('setup-tips')) { grid.push([$('setup-tips')]); }   // astuces : focusable pour pouvoir y défiler
     state.grid = grid;
   }
 
@@ -1350,8 +1530,26 @@
       return;
     }
 
+    // Raccourcis globaux (hors modale) : verte = dernières chaînes, bleue / 0 = chaîne précédente.
+    if (state.layer !== 'modal') {
+      if (is(k, KEY.GREEN)) {
+        if (state.layer === 'recents') { closeRecents(false); }
+        else { if (state.layer === 'ctx') { closeCtx(true); state.layer = 'player'; } openRecents(); }
+        e.preventDefault(); e.stopPropagation(); return;
+      }
+      if (is(k, KEY.BLUE) || (is(k, KEY.ZERO) && state.screen !== 'search')) {
+        goPrevious(); e.preventDefault(); e.stopPropagation(); return;
+      }
+    }
+
     if (state.layer === 'modal') {
       if (is(k, KEY.BACK) || is(k, KEY.OK)) { closeModal(); } else { handled = false; }
+    } else if (state.layer === 'recents') {
+      if (is(k, KEY.LEFT)) { focusRecents(state.recentsI - 1); }
+      else if (is(k, KEY.RIGHT)) { focusRecents(state.recentsI + 1); }
+      else if (is(k, KEY.OK)) { activateRecents(); }
+      else if (is(k, KEY.BACK) || is(k, KEY.UP)) { closeRecents(false); }
+      else { handled = false; }
     } else if (state.layer === 'ctx') {
       if (is(k, KEY.LEFT)) { focusCtx(state.ctxI - 1); }
       else if (is(k, KEY.RIGHT)) { focusCtx(state.ctxI + 1); }
@@ -1361,6 +1559,7 @@
     } else if (state.layer === 'player') {
       if (is(k, KEY.BACK) || is(k, KEY.STOP)) { closePlayer(); }
       else if (is(k, KEY.OK) || is(k, KEY.UP)) { openCtx(); }
+      else if (is(k, KEY.DOWN)) { openRecents(); }
       else if (is(k, KEY.LEFT) || is(k, KEY.RW)) { zap(-1); }
       else if (is(k, KEY.RIGHT) || is(k, KEY.FF)) { zap(1); }
       else if (is(k, KEY.RED)) { toggleFav(); }
@@ -1408,6 +1607,11 @@
     while (el && el !== document.body && !hasClass(el, 'focusable')) { el = el.parentNode; }
     if (!el || el === document.body) { return; }
     if (state.layer === 'modal') { closeModal(); return; }
+    if (state.layer === 'recents') {
+      var rc = $('recents-row').getElementsByClassName('rec-card');
+      for (var ri = 0; ri < rc.length; ri++) { if (rc[ri] === el) { focusRecents(ri); activateRecents(); return; } }
+      return;
+    }
     if (state.layer === 'ctx') {
       var cs = state.ctxEls || [];
       for (var i = 0; i < cs.length; i++) { if (cs[i] === el) { focusCtx(i); activateCtx(); return; } }
@@ -1431,7 +1635,15 @@
     // Demande un stockage persistant (empêche l'éviction du localStorage sur certaines TV).
     try { if (navigator.storage && navigator.storage.persist) { navigator.storage.persist(); } } catch (e) {}
     video = $('video');
-    video.addEventListener('playing', function () { clearReconnect(); setBusy(false); setPlayerState('Lecture'); showPlayerUi(); });
+    video.addEventListener('playing', function () {
+      clearReconnect(); setBusy(false); setPlayerState('Lecture');
+      if (state.layer === 'player') { showPlayerUi(); }
+      if (state.histPending) {
+        var c = state.histPending; state.histPending = null;
+        clearTimeout(histTimer);
+        histTimer = setTimeout(function () { if (state.nowCh === c && hasClass($('player'), 'open')) { recordHistory(c); } }, 5000);
+      }
+    });
     video.addEventListener('pause', function () { if (state.layer === 'player' && !reconnecting) { setPlayerState('Pause'); showPlayerUi(); } });
     video.addEventListener('waiting', function () { if (!reconnecting) { setBusy(true, 'Mise en mémoire tampon…'); setPlayerState('Mise en mémoire tampon…'); } });
     video.addEventListener('canplay', function () { if (!reconnecting) { setBusy(false); } });
