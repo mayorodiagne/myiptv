@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.0';
+  var VERSION = '1.3.1';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -15,11 +15,13 @@
     STOP: [413, 178],
     FF: [417, 228], RW: [412, 227],
     RED: [403], GREEN: [404], YELLOW: [405], BLUE: [406],
-    ZERO: [48, 96]
+    ZERO: [48, 96],
+    CHUP: [427, 33], CHDOWN: [428, 34]
   };
   var KEY_NAMES = {
     ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13,
-    Backspace: 8, Escape: 27, GoBack: 461, BrowserBack: 166, MediaPlayPause: 179
+    Backspace: 8, Escape: 27, GoBack: 461, BrowserBack: 166, MediaPlayPause: 179,
+    ChannelUp: 427, ChannelDown: 428, PageUp: 33, PageDown: 34
   };
   function is(code, list) { return list.indexOf(code) !== -1; }
 
@@ -437,7 +439,7 @@
   }
   function playFromList(list, idx) { if (!list || !list[idx]) { return; } state.view = list; openChannel(idx); }
 
-  // Touche bleue / 0 : en lecture = chaîne précédente ; ailleurs = reprendre la dernière regardée.
+  // ▲ en lecture (ou bleue / 0 si présentes) : en lecture = chaîne précédente ; ailleurs = reprendre la dernière regardée.
   function goPrevious() {
     var inPlayer = hasClass($('player'), 'open');
     var target = inPlayer ? state.prevCh : state.nowCh;
@@ -447,6 +449,13 @@
       for (i = 0; i < chs.length; i++) { if (!inPlayer || !state.nowCh || chs[i].url !== state.nowCh.url) { target = chs[i]; break; } }
     }
     if (!target) { toast('Aucune chaîne précédente'); return; }
+    if (state.layer === 'recents') { closeRecents(true); }
+    if (state.layer === 'ctx') { closeCtx(true); }
+    // Si la chaîne est dans la liste en cours, on y reste : ◀▶ / P± continuent de zapper dans cette liste.
+    var view = state.view || [];
+    for (i = 0; i < view.length; i++) {
+      if (view[i] && view[i].url === target.url) { openChannel(i); toast((inPlayer ? 'Chaîne précédente : ' : 'Reprise : ') + target.name); return; }
+    }
     var idx = -1;
     for (i = 0; i < chs.length; i++) { if (chs[i].url === target.url) { idx = i; break; } }
     if (idx === -1) { chs.unshift(target); idx = 0; }
@@ -510,22 +519,21 @@
   // Astuces télécommande (Accueil + Réglages) : pour toute la famille.
   function tipsHtml() {
     var rows = [
-      ['◀ ▶ ▲ ▼', 'Se déplacer'],
+      ['◀ ▶ ▲ ▼', 'Se déplacer dans les menus'],
       ['OK', 'Valider / ouvrir'],
       ['Retour', 'Revenir en arrière (et quitter les Réglages)'],
-      ['En lecture : ◀ ▶', 'Chaîne précédente / suivante de la liste'],
-      ['En lecture : OK', 'Menu : favori ❤, infos, récents'],
+      ['En lecture : ◀ ▶ ou P+ P−', 'Chaîne précédente / suivante de la liste'],
+      ['En lecture : ▲', 'Revenir à la chaîne d’avant (quick zap)'],
       ['En lecture : ▼', 'Dernières chaînes regardées'],
-      ['Touche verte', 'Dernières chaînes regardées (partout)'],
-      ['Touche bleue ou 0', 'Revenir à la chaîne d’avant (ou reprendre la dernière)'],
-      ['Touche rouge', 'Ajouter / retirer des favoris (en lecture)'],
+      ['En lecture : OK', 'Menu : favori ❤, récents, infos'],
+      ['Accueil', 'Rangée « Récemment vues » pour reprendre une chaîne'],
       ['Rechercher', 'Choisis les lettres au clavier à l’écran, puis ▼ pour les résultats']
     ];
     var html = '<div class="tips-title">💡 Astuces télécommande</div><div class="tips-grid">';
     for (var i = 0; i < rows.length; i++) {
       html += '<div class="tip-key">' + esc(rows[i][0]) + '</div><div class="tip-txt">' + esc(rows[i][1]) + '</div>';
     }
-    html += '</div><div class="tips-note">Les touches de couleur n’existent pas sur toutes les télécommandes : ▼ en lecture et la rangée « Récemment vues » de l’Accueil font la même chose.</div>';
+    html += '</div>';
     return html;
   }
 
@@ -1558,10 +1566,11 @@
       else { handled = false; }
     } else if (state.layer === 'player') {
       if (is(k, KEY.BACK) || is(k, KEY.STOP)) { closePlayer(); }
-      else if (is(k, KEY.OK) || is(k, KEY.UP)) { openCtx(); }
+      else if (is(k, KEY.OK)) { openCtx(); }
+      else if (is(k, KEY.UP)) { goPrevious(); }
       else if (is(k, KEY.DOWN)) { openRecents(); }
-      else if (is(k, KEY.LEFT) || is(k, KEY.RW)) { zap(-1); }
-      else if (is(k, KEY.RIGHT) || is(k, KEY.FF)) { zap(1); }
+      else if (is(k, KEY.LEFT) || is(k, KEY.RW) || is(k, KEY.CHDOWN)) { zap(-1); }
+      else if (is(k, KEY.RIGHT) || is(k, KEY.FF) || is(k, KEY.CHUP)) { zap(1); }
       else if (is(k, KEY.RED)) { toggleFav(); }
       else if (is(k, KEY.PLAYPAUSE)) { if (video.paused) { video.play(); } else { video.pause(); } showPlayerUi(); }
       else { handled = false; }
