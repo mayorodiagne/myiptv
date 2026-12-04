@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.2.1';
+  var VERSION = '1.2.2';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -795,10 +795,16 @@
   }
 
   function qualityPref() { return load(SK.quality, 'auto'); }  // 'auto' | 'max'
+  // Variante HLS d'un flux Xtream (`.../user/pass/ID` → `.../user/pass/ID.m3u8`).
+  // Parfois lisible par le lecteur natif là où le TS brut est refusé (codec/format).
+  function hlsVariant(u) {
+    if (!u || /\.m3u8(\?|$)/i.test(u)) { return null; }  // déjà du HLS
+    return u.split('?')[0].replace(/\/$/, '') + '.m3u8';
+  }
 
   function playProxied(proxied, rawUrl, forceKind) {
     teardownEngine();
-    reconnecting = false; reconnectTries = 0; stalledFor = 0; lastT = 0;
+    reconnecting = false; stalledFor = 0; lastT = 0;  // NB: reconnectTries remis à 0 seulement dans openChannel (sinon la limite d'essais ne s'atteint jamais)
     var kind = forceKind || streamKind(rawUrl);
     state.playProxied = proxied; state.playRaw = rawUrl; state.playKind = kind;
     dbg('play', { url: redact(rawUrl), kind: kind, mode: qualityPref(), forced: !!forceKind });
@@ -934,7 +940,13 @@
   function hardReconnect(proxied, rawUrl, kind) {
     reconnectTries++;
     dbg('reconnect', { kind: kind, tries: reconnectTries, last: lastError });
-    if (reconnectTries > 20) { setPlayerState('Flux interrompu — vérifie la connexion', true); return; }
+    if (reconnectTries > 8) {
+      var msg = /code 4|NotSupported/i.test(lastError)
+        ? 'Chaîne non lisible sur cette TV (format non supporté)'
+        : 'Flux interrompu — vérifie la connexion';
+      setPlayerState(msg, true); setBusy(false);
+      return;
+    }
     var delay = Math.min(8000, 600 * reconnectTries);
     setTimeout(function () {
       if (state.layer !== 'player' || !hasClass($('player'), 'open')) { return; }
@@ -973,6 +985,8 @@
     updateFavLabel();
     lastError = '';
     state.altTried = false;
+    state.hlsTried = false;
+    reconnectTries = 0;              // compteur d'essais repart à zéro à chaque chaîne choisie
     setPlayerState('Chargement…');
     setBusy(true, direct ? 'Test direct (sans Mac)…' : 'Chargement du flux…');
     addClass($('player'), 'open');
@@ -1425,10 +1439,15 @@
       // où le natif ne décode pas ce flux), on bascule une fois ; sinon on relance.
       dbg('err', { e: 'native', code: er ? er.code : '?' });
       var ch = currentChannel();
-      // Le natif lit le http en matériel ; en cas d'erreur on relance en NATIF
-      // (les moteurs MSE ne peuvent pas récupérer un flux http sur page https).
-      if (ch) { showReconnect(); hardReconnect(proxyStream(ch.url), ch.url, null); }
-      else { setPlayerState('Erreur vidéo' + (er ? ' (code ' + er.code + ')' : ''), true); }
+      if (!ch) { setPlayerState('Erreur vidéo' + (er ? ' (code ' + er.code + ')' : ''), true); return; }
+      // Code 4 = format/codec refusé par le lecteur natif. Secours : tenter la variante
+      // HLS (.m3u8), parfois lisible là où le TS brut échoue. Une seule fois par chaîne.
+      if (er && er.code === 4 && !state.hlsTried) {
+        var h = hlsVariant(ch.url);
+        if (h) { state.hlsTried = true; dbg('rescue-hls', {}); showReconnect(); setBusy(true, 'Essai qualité HLS…'); playProxied(h, h, null); return; }
+      }
+      // Sinon : on relance en natif (les moteurs MSE ne peuvent pas récupérer un flux http sur page https).
+      showReconnect(); hardReconnect(proxyStream(ch.url), ch.url, null);
     });
 
     renderMenu();
