@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.1';
+  var VERSION = '1.3.2';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -16,12 +16,19 @@
     FF: [417, 228], RW: [412, 227],
     RED: [403], GREEN: [404], YELLOW: [405], BLUE: [406],
     ZERO: [48, 96],
-    CHUP: [427, 33], CHDOWN: [428, 34]
+    CHUP: [427, 33], CHDOWN: [428, 34],
+    // Touches Hisense VIDAA (codes probables, à confirmer avec le testeur de touches des Réglages)
+    MENU: [18, 93, 462], GUIDE: [458], FAV: [171, 10233], INFO: [457]
   };
+  var KEY_LABEL = { 37: '◀', 38: '▲', 39: '▶', 40: '▼', 13: 'OK', 8: 'Retour', 27: 'Retour', 461: 'Retour', 10009: 'Retour', 166: 'Retour',
+    415: '⏯', 19: '⏯', 10252: '⏯', 179: '⏯', 427: 'CH ∧', 33: 'CH ∧', 428: 'CH ∨', 34: 'CH ∨',
+    18: '≡ Menu', 93: '≡ Menu', 462: '≡ Menu', 458: 'GUIDE', 171: '♡+', 10233: '♡+', 457: 'Info',
+    403: 'Rouge', 404: 'Verte', 405: 'Jaune', 406: 'Bleue' };
   var KEY_NAMES = {
     ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13,
     Backspace: 8, Escape: 27, GoBack: 461, BrowserBack: 166, MediaPlayPause: 179,
-    ChannelUp: 427, ChannelDown: 428, PageUp: 33, PageDown: 34
+    ChannelUp: 427, ChannelDown: 428, PageUp: 33, PageDown: 34,
+    ContextMenu: 93, Guide: 458, BrowserFavorites: 171, Info: 457
   };
   function is(code, list) { return list.indexOf(code) !== -1; }
 
@@ -516,16 +523,53 @@
     playFromList(chs, state.recentsI);
   }
 
+  // ---------- Testeur de touches ----------
+  function openKeyTest() {
+    state.keyTest = [];
+    state.keyTestBack = 0;
+    $('modal-title').textContent = 'Test des touches';
+    renderKeyTest();
+    state.modalReturn = 'none';
+    state.layer = 'keytest';
+    addClass($('modal'), 'open');
+    removeClass($('modal-close'), 'focused');
+  }
+  function renderKeyTest() {
+    var lines = ['Appuie sur une touche de la télécommande : son code s’affiche ici.',
+      'Essaie ♡+, ≡, GUIDE, ⏯, CH ∧ et CH ∨.', 'Retour deux fois pour fermer.', ''];
+    var list = state.keyTest || [];
+    if (!list.length) { lines.push('(aucune touche pour l’instant)'); }
+    for (var i = list.length - 1; i >= 0; i--) {
+      var it = list[i];
+      lines.push('code ' + it.code + (it.key ? '  · ' + it.key : '') + '  →  ' + (KEY_LABEL[it.code] || 'inconnue (envoie-moi ce code)'));
+    }
+    $('modal-body').textContent = lines.join('\n');
+  }
+  function keyTestPress(k, e) {
+    state.keyTest.push({ code: k, key: (e && e.key) || '' });
+    if (state.keyTest.length > 12) { state.keyTest.shift(); }
+    dbg('key', { code: k, key: (e && e.key) || '' });
+    if (is(k, KEY.BACK)) { state.keyTestBack++; } else { state.keyTestBack = 0; }
+    if (state.keyTestBack >= 2) {
+      removeClass($('modal'), 'open');
+      state.layer = 'none';
+      return;
+    }
+    renderKeyTest();
+  }
+
   // Astuces télécommande (Accueil + Réglages) : pour toute la famille.
   function tipsHtml() {
     var rows = [
       ['◀ ▶ ▲ ▼', 'Se déplacer dans les menus'],
       ['OK', 'Valider / ouvrir'],
-      ['Retour', 'Revenir en arrière (et quitter les Réglages)'],
-      ['En lecture : ◀ ▶ ou P+ P−', 'Chaîne précédente / suivante de la liste'],
+      ['Retour ↩', 'Revenir en arrière'],
+      ['En lecture : CH ∧ / CH ∨', 'Chaîne suivante / précédente (◀ ▶ aussi)'],
       ['En lecture : ▲', 'Revenir à la chaîne d’avant (quick zap)'],
-      ['En lecture : ▼', 'Dernières chaînes regardées'],
-      ['En lecture : OK', 'Menu : favori ❤, récents, infos'],
+      ['En lecture : ▼ ou GUIDE', 'Dernières chaînes regardées'],
+      ['En lecture : ♡+', 'Ajouter / retirer des favoris'],
+      ['En lecture : OK ou ≡', 'Menu : favori, récents, infos'],
+      ['En lecture : ⏯', 'Pause / reprise'],
       ['Accueil', 'Rangée « Récemment vues » pour reprendre une chaîne'],
       ['Rechercher', 'Choisis les lettres au clavier à l’écran, puis ▼ pour les résultats']
     ];
@@ -1384,6 +1428,7 @@
     if ($('home-name-input')) { grid.push([$('home-name-input')]); }
     var dels = [].slice.call($('sources-list').getElementsByClassName('src-del'));
     for (var k = 0; k < dels.length; k++) { grid.push([dels[k]]); }
+    if ($('key-test')) { grid.push([$('key-test')]); }
     if ($('setup-tips')) { grid.push([$('setup-tips')]); }   // astuces : focusable pour pouvoir y défiler
     state.grid = grid;
   }
@@ -1455,6 +1500,8 @@
       setSetupMode(el.getAttribute('data-mode')); buildSetupGrid(); focus(0, state.c);
     } else if (hasClass(el, 'inp')) {
       startEdit(el);
+    } else if (el.id === 'key-test') {
+      openKeyTest();
     } else if (el.id === 'test-nomac') {
       testNoMac();
     } else if (el.id === 'setup-save') {
@@ -1538,9 +1585,12 @@
       return;
     }
 
+    // Testeur de touches (Réglages) : affiche le code de chaque touche ; Retour ×2 pour fermer.
+    if (state.layer === 'keytest') { keyTestPress(k, e); e.preventDefault(); e.stopPropagation(); return; }
+
     // Raccourcis globaux (hors modale) : verte = dernières chaînes, bleue / 0 = chaîne précédente.
     if (state.layer !== 'modal') {
-      if (is(k, KEY.GREEN)) {
+      if (is(k, KEY.GREEN) || is(k, KEY.GUIDE)) {
         if (state.layer === 'recents') { closeRecents(false); }
         else { if (state.layer === 'ctx') { closeCtx(true); state.layer = 'player'; } openRecents(); }
         e.preventDefault(); e.stopPropagation(); return;
@@ -1557,16 +1607,19 @@
       else if (is(k, KEY.RIGHT)) { focusRecents(state.recentsI + 1); }
       else if (is(k, KEY.OK)) { activateRecents(); }
       else if (is(k, KEY.BACK) || is(k, KEY.UP)) { closeRecents(false); }
+      else if (is(k, KEY.CHUP) || is(k, KEY.CHDOWN)) { closeRecents(false); if (state.layer === 'player') { zap(is(k, KEY.CHUP) ? 1 : -1); } }
       else { handled = false; }
     } else if (state.layer === 'ctx') {
       if (is(k, KEY.LEFT)) { focusCtx(state.ctxI - 1); }
       else if (is(k, KEY.RIGHT)) { focusCtx(state.ctxI + 1); }
       else if (is(k, KEY.OK)) { activateCtx(); }
-      else if (is(k, KEY.BACK) || is(k, KEY.DOWN)) { closeCtx(false); }
+      else if (is(k, KEY.BACK) || is(k, KEY.DOWN) || is(k, KEY.MENU)) { closeCtx(false); }
+      else if (is(k, KEY.FAV)) { toggleFav(); }
       else { handled = false; }
     } else if (state.layer === 'player') {
       if (is(k, KEY.BACK) || is(k, KEY.STOP)) { closePlayer(); }
-      else if (is(k, KEY.OK)) { openCtx(); }
+      else if (is(k, KEY.OK) || is(k, KEY.MENU)) { openCtx(); }
+      else if (is(k, KEY.FAV)) { toggleFav(); showPlayerUi(); }
       else if (is(k, KEY.UP)) { goPrevious(); }
       else if (is(k, KEY.DOWN)) { openRecents(); }
       else if (is(k, KEY.LEFT) || is(k, KEY.RW) || is(k, KEY.CHDOWN)) { zap(-1); }
@@ -1608,6 +1661,7 @@
       else { handled = false; }
     }
     if (handled) { e.preventDefault(); e.stopPropagation(); }
+    else { dbg('key', { code: k, key: e.key || '' }); }
   }
 
   // Pointeur (mode curseur de certaines télécommandes VIDAA).
