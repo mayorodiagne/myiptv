@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.2.2';
+  var VERSION = '1.2.3';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -940,11 +940,15 @@
   function hardReconnect(proxied, rawUrl, kind) {
     reconnectTries++;
     dbg('reconnect', { kind: kind, tries: reconnectTries, last: lastError });
-    if (reconnectTries > 8) {
-      var msg = /code 4|NotSupported/i.test(lastError)
+    // Codec non supporté (code 4) = inutile d'insister (abandon rapide, message clair).
+    // Erreur réseau = on reste RÉSILIENT (beaucoup d'essais, pas de régression sur un flux qui marche).
+    var unplayable = /code 4|NotSupported/i.test(lastError);
+    var cap = unplayable ? 5 : 20;
+    if (reconnectTries > cap) {
+      setPlayerState(unplayable
         ? 'Chaîne non lisible sur cette TV (format non supporté)'
-        : 'Flux interrompu — vérifie la connexion';
-      setPlayerState(msg, true); setBusy(false);
+        : 'Flux interrompu — vérifie la connexion', true);
+      setBusy(false);
       return;
     }
     var delay = Math.min(8000, 600 * reconnectTries);
