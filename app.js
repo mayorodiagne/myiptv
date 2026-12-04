@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.3';
+  var VERSION = '1.3.4';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -602,7 +602,7 @@
   }
   function renderKeyTest() {
     var lines = ['Appuie sur une touche de la télécommande : son code s’affiche ici.',
-      'Essaie ♡+, ≡, GUIDE, ⏯, CH ∧ et CH ∨.', 'Retour deux fois pour fermer.', ''];
+      'Essaie ≡, GUIDE, ⏯, CH ∧ et CH ∨.', 'Retour deux fois pour fermer.', ''];
     var list = state.keyTest || [];
     if (!list.length) { lines.push('(aucune touche pour l’instant)'); }
     for (var i = list.length - 1; i >= 0; i--) {
@@ -633,8 +633,7 @@
       ['En lecture : CH ∧ / CH ∨', 'Chaîne suivante / précédente (◀ ▶ aussi)'],
       ['En lecture : ▲', 'Revenir à la chaîne d’avant (quick zap)'],
       ['En lecture : ▼ ou GUIDE', 'Dernières chaînes regardées'],
-      ['En lecture : ♡+', 'Ajouter / retirer des favoris'],
-      ['En lecture : OK ou ≡', 'Menu : favori, récents, infos'],
+      ['En lecture : OK ou ≡', 'Menu : ❤ favori, récents, infos'],
       ['En lecture : ⏯', 'Pause / reprise'],
       ['Accueil', 'Rangée « Récemment vues » pour reprendre une chaîne'],
       ['Rechercher', 'Choisis les lettres au clavier à l’écran, puis ▼ pour les résultats']
