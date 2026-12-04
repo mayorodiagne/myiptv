@@ -296,3 +296,14 @@ html, body {
 .tip-txt { font-size: 2rem; color: #c8c8cf; align-self: center; }
 .tips-note { margin-top: 1.6rem; font-size: 1.8rem; color: #8c8c8c; }
 .setup-tools { margin-top: 2.4rem; display: flex; gap: 2rem; flex-wrap: wrap; }
+
+/* Guide des programmes dans le lecteur */
+.player-epg { margin: .6rem 0 1.4rem; max-width: 110rem; }
+.epg-now { display: flex; align-items: baseline; gap: 1.6rem; font-size: 2.6rem; color: #fff; }
+.epg-time { color: #ffb3b7; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 2.2rem; }
+.epg-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.epg-badge { margin-left: auto; white-space: nowrap; font-size: 1.9rem; background: rgba(229,9,20,.85); color: #fff; padding: .3rem 1.2rem; border-radius: .8rem; }
+.epg-bar { height: .7rem; background: rgba(255,255,255,.22); border-radius: .4rem; margin: 1rem 0 .8rem; overflow: hidden; }
+.epg-fill { height: 100%; width: 0; background: #e50914; }
+.epg-next { font-size: 2.1rem; color: #bdbdbd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player.replay .player-title::before { content: "⏪ "; }

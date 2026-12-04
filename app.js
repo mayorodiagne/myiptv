@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.4';
+  var VERSION = '1.4.0';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -49,7 +49,7 @@
   }
 
   // ---------- Stockage ----------
-  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history' };
+  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history', archive: 'myiptv.archive' };
   var DEFAULT_WELCOME = 'Diagne Family IPTV';
   // Certains webviews TV (VIDAA sideload) ne conservent pas le localStorage entre
   // deux ouvertures. On double donc chaque écriture avec un cookie longue durée,
@@ -122,7 +122,8 @@
           name: name || 'Chaîne',
           logo: m1(RE_LOGO, line),
           group: m1(RE_GROUP, line) || 'Divers',
-          id: m1(RE_ID, line)
+          id: m1(RE_ID, line),
+          epg: m1(RE_ID, line)          // identifiant de guide (tvg-id), vide si aucun
         };
       } else if (line && line.charAt(0) !== '#') {
         var url = line.trim();
@@ -170,7 +171,8 @@
       return String(u)
         .replace(/(username=)[^&]*/ig, '$1***')
         .replace(/(password=)[^&]*/ig, '$1***')
-        .replace(/(:\/\/[^/]+\/)[^/]+\/[^/]+\/(\d+)/, '$1***/***/$2'); // Xtream .../user/pass/id
+        .replace(/(:\/\/[^/]+\/(?:timeshift|live|movie|series)\/)[^/]+\/[^/]+\//i, '$1***/***/') // Xtream .../timeshift|live/user/pass/...
+        .replace(/(:\/\/[^/]+\/)(?!timeshift\/|live\/|movie\/|series\/|\*)[^/]+\/[^/]+\/(\d+)/, '$1***/***/$2'); // Xtream .../user/pass/id
     } catch (e) { return '?'; }
   }
   function dbg(tag, data) {
@@ -589,6 +591,176 @@
     });
   }
 
+  // ---------- Guide des programmes (EPG) + replay ----------
+  // Coût Cloudflare : 1 requête worker par chaîne ouverte qui a un guide (tvg-id), mise en
+  // cache jusqu'à la fin des programmes reçus ; + 1 requête par jour pour la liste des
+  // chaînes avec replay. Le flux replay, lui, est lu en direct (http) : il ne passe PAS par le worker.
+  var epgCache = {}, epgTimer = null;
+  function xtreamCreds() {
+    for (var i = 0; i < sources.length; i++) { var c = accountCreds(sources[i]); if (c) { return c; } }
+    return null;
+  }
+  function xtreamApi(c) { return c.host + '/player_api.php?username=' + encodeURIComponent(c.user) + '&password=' + encodeURIComponent(c.pass); }
+  function nowSec() { return Math.floor(Date.now() / 1000); }
+  function epgNowNext(sid) {
+    var e = epgCache[sid]; if (!e || !e.list) { return null; }
+    var t = nowSec(), cur = null, next = null;
+    for (var i = 0; i < e.list.length; i++) {
+      var p = e.list[i];
+      if (p.start <= t && t < p.stop) { cur = p; next = e.list[i + 1] || null; break; }
+      if (p.start > t && !next) { next = p; }
+    }
+    return { now: cur, next: next };
+  }
+  function epgForChannel(ch) {
+    clearTimeout(epgTimer);
+    renderEpg();
+    var sid = streamIdOf(ch && ch.url), c = xtreamCreds();
+    if (!sid || !c) { return; }
+    loadArchiveList();
+    // Pas d'identifiant de guide ni de replay : inutile de questionner le fournisseur.
+    if (!hasGuide(ch) && !isArchive(sid)) { return; }
+    var cached = epgCache[sid], age = cached ? Date.now() - cached.t : 1e12;
+    var nn = epgNowNext(sid);
+    if (nn && nn.now && (nn.next || age < 600000)) { return; }   // cache encore valable
+    if (cached && !cached.list.length && age < 1800000) { return; } // aucun programme : on ne redemande pas avant 30 min
+    epgTimer = setTimeout(function () {                      // anti-zapping rapide
+      if (!state.nowCh || streamIdOf(state.nowCh.url) !== sid) { return; }
+      xhrText(proxyM3U(xtreamApi(c) + '&action=get_short_epg&stream_id=' + encodeURIComponent(sid) + '&limit=6'), function (err, text) {
+        var d = null; if (!err) { try { d = JSON.parse(text); } catch (x) {} }
+        var l = (d && d.epg_listings) || [], list = [];
+        for (var i = 0; i < l.length; i++) {
+          var st = parseInt(l[i].start_timestamp, 10), sp = parseInt(l[i].stop_timestamp, 10);
+          if (st && sp) { list.push({ start: st, stop: sp, title: b64txt(l[i].title), startStr: l[i].start || '' }); }
+        }
+        list.sort(function (a, b) { return a.start - b.start; });
+        epgCache[sid] = { list: list, t: Date.now() };
+        if (state.epgPend === sid) { state.epgPend = null; }
+        dbg('epg', { n: list.length, err: err ? redact(err.message) : '' });
+        renderEpg();
+      });
+    }, 700);
+  }
+  // Les favoris / l'historique peuvent être d'anciens objets sans « epg » : on relit la playlist.
+  function hasGuide(ch) {
+    if (ch.epg !== undefined) { return !!ch.epg; }
+    for (var i = 0; i < state.channels.length; i++) { if (state.channels[i].url === ch.url) { return !!state.channels[i].epg; } }
+    return false;
+  }
+  function renderEpg() {
+    var box = $('player-epg'); if (!box) { return; }
+    var ch = state.nowCh, sid = streamIdOf(ch && ch.url);
+    var nn = sid ? epgNowNext(sid) : null;
+    if (state.replay) {
+      show(box);
+      var r = state.replay, dur = Math.max(1, r.prog.stop - r.prog.start);
+      $('epg-now-time').textContent = '⏪ REPLAY · ' + hm(r.prog.start) + '–' + hm(r.prog.stop);
+      $('epg-now-title').textContent = r.prog.title;
+      $('epg-fill').style.width = Math.min(100, Math.max(0, (video ? video.currentTime : 0) / dur * 100)) + '%';
+      $('epg-next').textContent = 'Retour : revenir au direct';
+      hide($('epg-replay'));
+      return;
+    }
+    if (!nn || (!nn.now && !nn.next)) {
+      hide(box);
+      // Programmes reçus tous terminés : on redemande la suite (une seule demande à la fois).
+      var ec = sid ? epgCache[sid] : null;
+      if (ch && ec && ec.list.length && state.epgPend !== sid) { state.epgPend = sid; epgForChannel(ch); }
+      return;
+    }
+    show(box);
+    var t = nowSec();
+    if (nn.now) {
+      $('epg-now-time').textContent = hm(nn.now.start) + '–' + hm(nn.now.stop);
+      $('epg-now-title').textContent = nn.now.title;
+      $('epg-fill').style.width = Math.min(100, (t - nn.now.start) / Math.max(1, nn.now.stop - nn.now.start) * 100) + '%';
+    } else {
+      $('epg-now-time').textContent = ''; $('epg-now-title').textContent = 'Programme non communiqué'; $('epg-fill').style.width = '0%';
+    }
+    $('epg-next').textContent = nn.next ? 'Ensuite ' + hm(nn.next.start) + ' · ' + nn.next.title : '';
+    if (canRestart()) { show($('epg-replay')); } else { hide($('epg-replay')); }
+  }
+
+  // Liste des chaînes avec replay : 1 requête/jour, gardée en mémoire + stockage (ids seulement).
+  var archiveLoading = false;
+  function loadArchiveList() {
+    var a = state.archive || load(SK.archive, null);
+    if (a && a.t && Date.now() - a.t < 86400000) { state.archive = a; return; }
+    var c = xtreamCreds(); if (!c || archiveLoading) { return; }
+    archiveLoading = true;
+    xhrText(proxyM3U(xtreamApi(c) + '&action=get_live_streams'), function (err, text) {
+      archiveLoading = false;
+      var list = null; if (!err) { try { list = JSON.parse(text); } catch (x) {} }
+      if (!list || !list.length) { dbg('archive', { err: err ? redact(err.message) : 'vide' }); return; }
+      var ids = {}, n = 0;
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].tv_archive) === '1') { ids[list[i].stream_id] = parseInt(list[i].tv_archive_duration, 10) || 1; n++; }
+      }
+      state.archive = { t: Date.now(), ids: ids };
+      save(SK.archive, state.archive);
+      dbg('archive', { n: n });
+      renderEpg();
+    });
+  }
+  function isArchive(sid) { var a = state.archive; return !!(a && a.ids && a.ids[sid]); }
+  function canRestart() {
+    var ch = state.nowCh, sid = streamIdOf(ch && ch.url);
+    if (!sid || state.replay || !isArchive(sid) || !xtreamCreds()) { return false; }
+    var nn = epgNowNext(sid);
+    return !!(nn && nn.now && nowSec() - nn.now.start > 60);
+  }
+  // Heure de début au format du serveur (fuseau du fournisseur) : AAAA-MM-JJ:HH-MM.
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function serverOffsetSec() {
+    var si = state.serverInfo;
+    if (si && si.time_now && si.timestamp_now) {
+      var m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(si.time_now);
+      if (m) {
+        var asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000;
+        return Math.round((asUtc - parseInt(si.timestamp_now, 10)) / 900) * 900;
+      }
+    }
+    return null;
+  }
+  function tsStart(prog) {
+    var off = serverOffsetSec();
+    if (off === null) {
+      var m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(prog.startStr || '');
+      if (m) { return m[1] + '-' + m[2] + '-' + m[3] + ':' + m[4] + '-' + m[5]; }
+      off = -new Date(prog.start * 1000).getTimezoneOffset() * 60;   // à défaut : heure de la TV
+    }
+    var d = new Date((prog.start + off) * 1000);
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) + ':' + pad2(d.getUTCHours()) + '-' + pad2(d.getUTCMinutes());
+  }
+  function timeshiftUrl(c, sid, prog) {
+    var mins = Math.ceil((prog.stop - prog.start) / 60) + 5;
+    return c.host + '/timeshift/' + encodeURIComponent(c.user) + '/' + encodeURIComponent(c.pass) + '/' + mins + '/' + tsStart(prog) + '/' + sid + '.ts';
+  }
+  function playFromStart() {
+    if (!canRestart()) { toast('Replay indisponible pour cette émission'); return; }
+    var ch = state.nowCh, sid = streamIdOf(ch.url), c = xtreamCreds();
+    var prog = epgNowNext(sid).now;
+    var url = timeshiftUrl(c, sid, prog);
+    state.replay = { url: url, prog: prog, sid: sid };
+    addClass($('player'), 'replay');
+    lastError = ''; state.altTried = false; state.hlsTried = false; reconnectTries = 0;
+    setPlayerState('Replay…');
+    setBusy(true, 'Chargement du replay…');
+    showPlayerUi();
+    dbg('replay', { at: tsStart(prog), mins: Math.ceil((prog.stop - prog.start) / 60) });
+    playProxied(url, url, null);
+    startWatchdog(url, url, 'ts');
+    toast('⏪ Depuis le début : ' + prog.title);
+    renderEpg();
+  }
+  function backToLive() {
+    if (!state.replay) { return; }
+    state.replay = null;
+    removeClass($('player'), 'replay');
+    toast('Retour au direct');
+    openChannel(state.playIndex);
+  }
+
   // ---------- Testeur de touches ----------
   function openKeyTest() {
     state.keyTest = [];
@@ -602,7 +774,7 @@
   }
   function renderKeyTest() {
     var lines = ['Appuie sur une touche de la télécommande : son code s’affiche ici.',
-      'Essaie ≡, GUIDE, ⏯, CH ∧ et CH ∨.', 'Retour deux fois pour fermer.', ''];
+      'Essaie GUIDE, ⏯, CH ∧ et CH ∨.', 'Retour deux fois pour fermer.', ''];
     var list = state.keyTest || [];
     if (!list.length) { lines.push('(aucune touche pour l’instant)'); }
     for (var i = list.length - 1; i >= 0; i--) {
@@ -633,8 +805,10 @@
       ['En lecture : CH ∧ / CH ∨', 'Chaîne suivante / précédente (◀ ▶ aussi)'],
       ['En lecture : ▲', 'Revenir à la chaîne d’avant (quick zap)'],
       ['En lecture : ▼ ou GUIDE', 'Dernières chaînes regardées'],
-      ['En lecture : OK ou ≡', 'Menu : ❤ favori, récents, infos'],
+      ['En lecture : OK', 'Menu : ❤ favori, récents, infos'],
       ['En lecture : ⏯', 'Pause / reprise'],
+      ['En lecture : OK → ⏪', 'Revoir l’émission depuis le début (chaînes avec replay)'],
+      ['En replay : Retour', 'Revenir au direct'],
       ['Accueil', 'Rangée « Récemment vues » pour reprendre une chaîne'],
       ['Rechercher', 'Choisis les lettres au clavier à l’écran, puis ▼ pour les résultats']
     ];
@@ -767,6 +941,7 @@
       var data; try { data = JSON.parse(text); } catch (e) { return; }
       if (data && data.user_info) {
         state.account = data.user_info;
+        state.serverInfo = data.server_info || null;
         if (state.screen === 'home') { renderSubCards($('home-sub'), true); }
         if (state.screen === 'setup') { renderSubBox(); }
       }
@@ -1045,6 +1220,7 @@
   }
   var lastStatLog = 0;
   function updateStats() {
+    renderEpg();
     var q = quality();
     $('player-time').textContent = fmt(video.currentTime) + (isFinite(video.duration) ? ' / ' + fmt(video.duration) : '');
     $('player-stats').textContent = (q.width ? q.width + '×' + q.height + ' · ' : '') + 'img perdues ' + q.dropped + '/' + q.total;
@@ -1087,7 +1263,7 @@
   // Parfois lisible par le lecteur natif là où le TS brut est refusé (codec/format).
   function hlsVariant(u) {
     if (!u || /\.m3u8(\?|$)/i.test(u)) { return null; }  // déjà du HLS
-    return u.split('?')[0].replace(/\/$/, '') + '.m3u8';
+    return u.split('?')[0].replace(/\/$/, '').replace(/\.ts$/i, '') + '.m3u8';
   }
 
   function playProxied(proxied, rawUrl, forceKind) {
@@ -1277,6 +1453,10 @@
     state.playIndex = i;
     state.layer = 'player';
     state.direct = !!direct;
+    state.replay = null;
+    removeClass($('player'), 'replay');
+    state.epgPend = null;
+    epgForChannel(ch);
     closeCtx(true);
     $('player-title').textContent = ch.name + (direct ? '  · TEST DIRECT (sans proxy)' : '');
     updateFavLabel();
@@ -1305,6 +1485,7 @@
 
   function closePlayer() {
     hide($('recents'));
+    state.replay = null; removeClass($('player'), 'replay');
     clearInterval(statsTimer); clearTimeout(uiTimer); clearInterval(watchdog);
     reconnecting = false;
     teardownEngine();
@@ -1326,7 +1507,10 @@
     state.layer = 'ctx';
     updateFavLabel();
     show($('ctx'));
-    state.ctxEls = [].slice.call($('ctx-row').getElementsByClassName('ctx-btn'));
+    if (canRestart()) { show($('ctx-restart')); } else { hide($('ctx-restart')); }
+    var all = $('ctx-row').getElementsByClassName('ctx-btn'), els = [];
+    for (var k = 0; k < all.length; k++) { if (!all[k].hidden) { els.push(all[k]); } }
+    state.ctxEls = els;
     state.ctxI = 0;
     focusCtx(0);
     showPlayerUi();
@@ -1351,6 +1535,8 @@
     else if (act === 'fav') { toggleFav(); }
     else if (act === 'info') { openInfo(); }
     else if (act === 'recents') { closeCtx(true); state.layer = 'player'; openRecents(); }
+    else if (act === 'restart') { closeCtx(true); state.layer = 'player'; playFromStart(); }
+    else if (act === 'live') { closeCtx(true); state.layer = 'player'; backToLive(); }
   }
 
   function toggleFav() {
@@ -1682,9 +1868,11 @@
       else if (is(k, KEY.OK)) { activateCtx(); }
       else if (is(k, KEY.BACK) || is(k, KEY.DOWN) || is(k, KEY.MENU)) { closeCtx(false); }
       else if (is(k, KEY.FAV)) { toggleFav(); }
+      else if (is(k, KEY.CHUP) || is(k, KEY.CHDOWN)) { closeCtx(true); state.layer = 'player'; zap(is(k, KEY.CHUP) ? 1 : -1); }
       else { handled = false; }
     } else if (state.layer === 'player') {
-      if (is(k, KEY.BACK) || is(k, KEY.STOP)) { closePlayer(); }
+      if ((is(k, KEY.BACK) || is(k, KEY.STOP)) && state.replay) { backToLive(); }
+      else if (is(k, KEY.BACK) || is(k, KEY.STOP)) { closePlayer(); }
       else if (is(k, KEY.OK) || is(k, KEY.MENU)) { openCtx(); }
       else if (is(k, KEY.FAV)) { toggleFav(); showPlayerUi(); }
       else if (is(k, KEY.UP)) { goPrevious(); }
@@ -1789,11 +1977,15 @@
       // Code 4 = format/codec refusé par le lecteur natif. Secours : tenter la variante
       // HLS (.m3u8), parfois lisible là où le TS brut échoue. Une seule fois par chaîne.
       if (er && er.code === 4 && !state.hlsTried) {
-        var h = hlsVariant(ch.url);
+        var h = hlsVariant(state.replay ? state.replay.url : ch.url);
         if (h) { state.hlsTried = true; dbg('rescue-hls', {}); showReconnect(); setBusy(true, 'Essai qualité HLS…'); playProxied(h, h, null); return; }
       }
       // Sinon : on relance en natif (les moteurs MSE ne peuvent pas récupérer un flux http sur page https).
-      showReconnect(); hardReconnect(proxyStream(ch.url), ch.url, null);
+      var base = state.replay ? state.replay.url : ch.url;
+      showReconnect(); hardReconnect(proxyStream(base), base, null);
+    });
+    video.addEventListener('ended', function () {
+      if (state.replay && hasClass($('player'), 'open')) { toast('Fin du replay : retour au direct'); backToLive(); }
     });
 
     renderMenu();
