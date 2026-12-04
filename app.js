@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.4.0';
+  var VERSION = '1.4.1';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -732,24 +732,48 @@
     var d = new Date((prog.start + off) * 1000);
     return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) + ':' + pad2(d.getUTCHours()) + '-' + pad2(d.getUTCMinutes());
   }
-  function timeshiftUrl(c, sid, prog) {
-    var mins = Math.ceil((prog.stop - prog.start) / 60) + 5;
-    return c.host + '/timeshift/' + encodeURIComponent(c.user) + '/' + encodeURIComponent(c.pass) + '/' + mins + '/' + tsStart(prog) + '/' + sid + '.ts';
+  // Les serveurs Xtream n'acceptent pas tous le même format d'adresse replay : on les essaie à la suite.
+  function timeshiftUrls(c, sid, prog) {
+    var mins = Math.ceil((prog.stop - prog.start) / 60) + 5, st = tsStart(prog);
+    var u = encodeURIComponent(c.user), pw = encodeURIComponent(c.pass);
+    var base = c.host + '/timeshift/' + u + '/' + pw + '/' + mins + '/' + st + '/' + sid;
+    return [
+      { f: 'ts', url: base + '.ts' },
+      { f: 'm3u8', url: base + '.m3u8' },
+      { f: 'php', url: c.host + '/streaming/timeshift.php?username=' + u + '&password=' + pw + '&stream=' + sid + '&start=' + st + '&duration=' + mins }
+    ];
+  }
+  function playReplayVariant() {
+    var r = state.replay; if (!r) { return; }
+    var v = r.variants[r.vi];
+    lastError = ''; state.altTried = true; state.hlsTried = true; reconnectTries = 0;
+    dbg('replay-try', { f: v.f, n: (r.vi + 1) + '/' + r.variants.length, at: r.at, off: serverOffsetSec() });
+    setPlayerState('Replay… (essai ' + (r.vi + 1) + '/' + r.variants.length + ')');
+    setBusy(true, 'Chargement du replay…');
+    r.url = v.url;
+    playProxied(v.url, v.url, null);
+    startWatchdog(v.url, v.url, v.f === 'm3u8' ? 'hls' : 'ts');
+  }
+  // Échec d'un format : on passe au suivant ; tous en échec → message + retour au direct.
+  function nextReplayVariant(why) {
+    var r = state.replay; if (!r) { return; }
+    dbg('replay-fail', { f: r.variants[r.vi].f, why: why || lastError });
+    if (r.vi + 1 < r.variants.length) { r.vi++; playReplayVariant(); return; }
+    clearInterval(watchdog);
+    setPlayerState('Replay indisponible pour cette émission', true);
+    toast('Replay indisponible : retour au direct');
+    setTimeout(function () { if (state.replay === r) { backToLive(); } }, 3500);
   }
   function playFromStart() {
     if (!canRestart()) { toast('Replay indisponible pour cette émission'); return; }
     var ch = state.nowCh, sid = streamIdOf(ch.url), c = xtreamCreds();
     var prog = epgNowNext(sid).now;
-    var url = timeshiftUrl(c, sid, prog);
-    state.replay = { url: url, prog: prog, sid: sid };
+    var variants = timeshiftUrls(c, sid, prog);
+    state.replay = { url: variants[0].url, prog: prog, sid: sid, variants: variants, vi: 0, at: tsStart(prog) };
     addClass($('player'), 'replay');
-    lastError = ''; state.altTried = false; state.hlsTried = false; reconnectTries = 0;
-    setPlayerState('Replay…');
-    setBusy(true, 'Chargement du replay…');
     showPlayerUi();
-    dbg('replay', { at: tsStart(prog), mins: Math.ceil((prog.stop - prog.start) / 60) });
-    playProxied(url, url, null);
-    startWatchdog(url, url, 'ts');
+    dbg('replay', { at: tsStart(prog), mins: Math.ceil((prog.stop - prog.start) / 60), tz: (state.serverInfo && state.serverInfo.timezone) || '?' });
+    playReplayVariant();
     toast('⏪ Depuis le début : ' + prog.title);
     renderEpg();
   }
@@ -1403,6 +1427,7 @@
 
   function hardReconnect(proxied, rawUrl, kind) {
     reconnectTries++;
+    if (state.replay && reconnectTries > 2) { nextReplayVariant('bloqué'); return; }
     dbg('reconnect', { kind: kind, tries: reconnectTries, last: lastError });
     // Codec non supporté (code 4) = inutile d'insister (abandon rapide, message clair).
     // Erreur réseau = on reste RÉSILIENT (beaucoup d'essais, pas de régression sur un flux qui marche).
@@ -1599,6 +1624,7 @@
     lines.push('moteur : ' + d.moteur + ' · ' + d.resolution + ' · buffer ' + d.bufferAvance);
     lines.push('état : ' + d.etatLecteur + ' · err : ' + d.derniereErreur);
     lines.push('firmware : ' + d.firmware);
+    if (state.replay) { var rp = state.replay, off = serverOffsetSec(); lines.push('replay : format ' + rp.variants[rp.vi].f + ' (' + (rp.vi + 1) + '/' + rp.variants.length + ') · début ' + rp.at + ' · fuseau ' + ((state.serverInfo && state.serverInfo.timezone) || '?') + ' · décalage ' + (off === null ? '?' : (off / 3600) + ' h')); }
     lines.push('');
     lines.push('—— JOURNAL (' + DBG.length + ' evts) ——');
     var important = [], stats = [];
@@ -1972,6 +1998,7 @@
       // En lecture native : si un moteur MSE peut prendre le relais (ex. mode Max
       // où le natif ne décode pas ce flux), on bascule une fois ; sinon on relance.
       dbg('err', { e: 'native', code: er ? er.code : '?' });
+      if (state.replay) { nextReplayVariant('code ' + (er ? er.code : '?')); return; }
       var ch = currentChannel();
       if (!ch) { setPlayerState('Erreur vidéo' + (er ? ' (code ' + er.code + ')' : ''), true); return; }
       // Code 4 = format/codec refusé par le lecteur natif. Secours : tenter la variante
