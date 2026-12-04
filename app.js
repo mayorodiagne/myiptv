@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.2.0';
+  var VERSION = '1.2.1';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -31,6 +31,12 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function show(el) { if (el) { el.hidden = false; } }
   function hide(el) { if (el) { el.hidden = true; } }
+  // N'affiche qu'UNE seule section d'écran et masque toutes les autres.
+  // Évite qu'une page reste affichée sous une autre (rendu illisible).
+  function showOnly(id) {
+    var ids = ['home', 'search', 'browse', 'setup'];
+    for (var i = 0; i < ids.length; i++) { if (ids[i] === id) { show($(ids[i])); } else { hide($(ids[i])); } }
+  }
 
   // ---------- Stockage ----------
   var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome' };
@@ -347,7 +353,7 @@
     state.screen = 'search'; state.tab = 'search';
     if (state.query === undefined) { state.query = ''; }
     clearAllFocus();
-    hide($('home')); hide($('browse')); hide($('setup')); show($('search'));
+    showOnly('search');
     $('search-query').textContent = state.query;
     renderMenu(); renderKb(); renderSearchResults(); buildSearchGrid();
     focus(1, 0);
@@ -384,7 +390,7 @@
     state.tab = 'home';
     state.editing = false;
     clearAllFocus();
-    hide($('setup')); hide($('browse')); show($('home'));
+    showOnly('home');
     renderMenu();
     $('home-name').textContent = welcomeName();
     $('home-date').textContent = homeDateStr();
@@ -691,7 +697,7 @@
     if (changedType) { state.group = 'Tous'; }
     state.screen = 'browse';
     clearAllFocus();
-    hide($('home')); hide($('setup')); show($('browse'));
+    showOnly('browse');
     renderMenu(); renderGroups(); renderChannels(); buildBrowseGrid();
     // focus : première carte si possible, sinon menu
     if (state.grid.length > state.chanRowStart && state.grid[state.chanRowStart].length) {
@@ -1120,7 +1126,7 @@
     state.screen = 'setup';
     state.editing = false;
     state.setupMode = 'xtream';
-    show($('setup')); hide($('browse')); hide($('home'));
+    showOnly('setup');
     var manage = (mode === 'manage');
     $('setup-title').textContent = manage ? 'Playlists & réglages' : 'Ajouter une playlist';
     if (sources.length) { show($('setup-cancel')); } else { hide($('setup-cancel')); }
@@ -1197,7 +1203,7 @@
     if (!ch) { ch = state.channels[0]; }
     if (!ch) { setMsg('Ajoute d’abord une playlist pour tester.', 'error'); return; }
     state.screen = 'browse';           // pour que le lecteur se referme proprement sur browse
-    hide($('setup')); show($('browse'));
+    showOnly('browse');
     renderMenu(); renderGroups(); renderChannels(); buildBrowseGrid();
     state.view = [ch];
     openChannel(0, true);
