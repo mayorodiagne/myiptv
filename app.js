@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.4.1';
+  var VERSION = '1.4.2';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -722,8 +722,8 @@
     }
     return null;
   }
-  function tsStart(prog) {
-    var off = serverOffsetSec();
+  function tsStart(prog, offOverride) {
+    var off = offOverride !== undefined ? offOverride : serverOffsetSec();
     if (off === null) {
       var m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(prog.startStr || '');
       if (m) { return m[1] + '-' + m[2] + '-' + m[3] + ':' + m[4] + '-' + m[5]; }
@@ -732,22 +732,58 @@
     var d = new Date((prog.start + off) * 1000);
     return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) + ':' + pad2(d.getUTCHours()) + '-' + pad2(d.getUTCMinutes());
   }
-  // Les serveurs Xtream n'acceptent pas tous le même format d'adresse replay : on les essaie à la suite.
+  // Les serveurs Xtream n'acceptent pas tous le même format d'adresse replay. On génère les
+  // combinaisons plausibles : format (ts / m3u8 / timeshift.php) × durée (émission entière ou
+  // seulement le temps déjà écoulé) × fuseau (serveur ou UTC).
   function timeshiftUrls(c, sid, prog) {
-    var mins = Math.ceil((prog.stop - prog.start) / 60) + 5, st = tsStart(prog);
     var u = encodeURIComponent(c.user), pw = encodeURIComponent(c.pass);
-    var base = c.host + '/timeshift/' + u + '/' + pw + '/' + mins + '/' + st + '/' + sid;
-    return [
-      { f: 'ts', url: base + '.ts' },
-      { f: 'm3u8', url: base + '.m3u8' },
-      { f: 'php', url: c.host + '/streaming/timeshift.php?username=' + u + '&password=' + pw + '&stream=' + sid + '&start=' + st + '&duration=' + mins }
-    ];
+    var full = Math.ceil((prog.stop - prog.start) / 60) + 5;
+    var elapsed = Math.max(5, Math.ceil((nowSec() - prog.start) / 60) - 1);
+    var so = serverOffsetSec(), offs = [so === null ? undefined : so];
+    if (so !== 0) { offs.push(0); }
+    var durs = [full]; if (elapsed < full) { durs.push(elapsed); }
+    var out = [];
+    for (var d = 0; d < durs.length; d++) {
+      for (var o = 0; o < offs.length; o++) {
+        var st = tsStart(prog, offs[o]), mins = durs[d];
+        var base = c.host + '/timeshift/' + u + '/' + pw + '/' + mins + '/' + st + '/' + sid;
+        var tag = (d ? 'écoulé' : 'entier') + '·' + (o ? 'UTC' : 'serveur');
+        out.push({ f: 'ts', url: base + '.ts', tag: tag, at: st, mins: mins });
+        out.push({ f: 'm3u8', url: base + '.m3u8', tag: tag, at: st, mins: mins });
+        out.push({ f: 'php', url: c.host + '/streaming/timeshift.php?username=' + u + '&password=' + pw + '&stream=' + sid + '&start=' + st + '&duration=' + mins, tag: tag, at: st, mins: mins });
+      }
+    }
+    return out;
+  }
+  // Sonde une adresse via le worker (https) : statut HTTP + premiers octets, puis coupe.
+  // Le lecteur natif ne dit pas ce que répond le serveur ; ce sondage, si.
+  function probeUrl(url, cb) {
+    var x = new XMLHttpRequest(), done = false;
+    function fin(ok, info) { if (done) { return; } done = true; clearTimeout(tm); try { x.abort(); } catch (e) {} cb(ok, info); }
+    var tm = setTimeout(function () { fin(false, 'délai'); }, 7000);
+    x.open('GET', proxyM3U(url), true);
+    x.onreadystatechange = function () {
+      if (x.readyState >= 2 && (x.status < 200 || x.status >= 300)) { fin(false, 'HTTP ' + x.status); return; }
+      if (x.readyState >= 3) {
+        var t = ''; try { t = x.responseText || ''; } catch (e) {}
+        var ct = (x.getResponseHeader('Content-Type') || '').toLowerCase();
+        if (/^\s*#EXTM3U/.test(t)) {
+          if (x.readyState === 4) { fin(/#EXTINF|#EXT-X-STREAM-INF/.test(t), 'm3u8 ' + (/#EXTINF|#EXT-X-STREAM-INF/.test(t) ? 'ok' : 'vide')); }
+          return;
+        }
+        if (t.length >= 188) { fin(t.charCodeAt(0) === 0x47 || /mp2t|octet|video/.test(ct), 'données ' + (ct || '?')); return; }
+        if (x.readyState === 4) { fin(t.length > 0 && t.charCodeAt(0) === 0x47, t.length ? 'réponse ' + t.length + ' o' : 'vide'); }
+      }
+    };
+    x.onerror = function () { fin(false, 'réseau'); };
+    try { x.send(); } catch (e) { fin(false, 'envoi'); }
   }
   function playReplayVariant() {
     var r = state.replay; if (!r) { return; }
     var v = r.variants[r.vi];
+    r.at = v.at;
     lastError = ''; state.altTried = true; state.hlsTried = true; reconnectTries = 0;
-    dbg('replay-try', { f: v.f, n: (r.vi + 1) + '/' + r.variants.length, at: r.at, off: serverOffsetSec() });
+    dbg('replay-try', { f: v.f, cas: v.tag, n: (r.vi + 1) + '/' + r.variants.length, at: v.at, min: v.mins });
     setPlayerState('Replay… (essai ' + (r.vi + 1) + '/' + r.variants.length + ')');
     setBusy(true, 'Chargement du replay…');
     r.url = v.url;
@@ -757,6 +793,7 @@
   // Échec d'un format : on passe au suivant ; tous en échec → message + retour au direct.
   function nextReplayVariant(why) {
     var r = state.replay; if (!r) { return; }
+    if (!r.variants.length) { return; }
     dbg('replay-fail', { f: r.variants[r.vi].f, why: why || lastError });
     if (r.vi + 1 < r.variants.length) { r.vi++; playReplayVariant(); return; }
     clearInterval(watchdog);
@@ -768,14 +805,45 @@
     if (!canRestart()) { toast('Replay indisponible pour cette émission'); return; }
     var ch = state.nowCh, sid = streamIdOf(ch.url), c = xtreamCreds();
     var prog = epgNowNext(sid).now;
-    var variants = timeshiftUrls(c, sid, prog);
-    state.replay = { url: variants[0].url, prog: prog, sid: sid, variants: variants, vi: 0, at: tsStart(prog) };
+    var cands = timeshiftUrls(c, sid, prog);
+    var r = { url: cands[0].url, prog: prog, sid: sid, variants: [], vi: 0, at: cands[0].at, probing: true, probe: [] };
+    state.replay = r;
     addClass($('player'), 'replay');
+    // On coupe le direct pendant le sondage (beaucoup d'abonnements n'autorisent qu'1 connexion).
+    clearInterval(watchdog); teardownEngine();
+    setBusy(true, 'Recherche du replay…');
+    setPlayerState('Recherche du replay…');
     showPlayerUi();
-    dbg('replay', { at: tsStart(prog), mins: Math.ceil((prog.stop - prog.start) / 60), tz: (state.serverInfo && state.serverInfo.timezone) || '?' });
-    playReplayVariant();
-    toast('⏪ Depuis le début : ' + prog.title);
     renderEpg();
+    var acc = state.account || {};
+    dbg('replay', { at: cands[0].at, tz: (state.serverInfo && state.serverInfo.timezone) || '?', cons: (acc.active_cons || '?') + '/' + (acc.max_connections || '?') });
+    toast('⏪ Depuis le début : ' + prog.title);
+    var i = 0;
+    (function next() {
+      if (state.replay !== r) { return; }                      // l'utilisateur a zappé / quitté
+      if (i >= cands.length) {
+        r.probing = false;
+        dbg('replay-none', { essais: cands.length });
+        setBusy(false);
+        setPlayerState('Le fournisseur ne renvoie pas ce replay', true);
+        toast('Replay indisponible : retour au direct');
+        setTimeout(function () { if (state.replay === r) { backToLive(); } }, 4000);
+        return;
+      }
+      var cand = cands[i++];
+      setBusy(true, 'Recherche du replay… (' + i + '/' + cands.length + ')');
+      probeUrl(cand.url, function (ok, info) {
+        r.probe.push(cand.f + '·' + cand.tag + ' : ' + info);
+        dbg('probe', { f: cand.f, cas: cand.tag, ok: ok ? 1 : 0, r: info });
+        if (state.replay !== r) { return; }
+        if (!ok) { next(); return; }
+        // Trouvé : ce format d'abord, puis les autres formats du même cas en secours.
+        r.variants = [cand];
+        for (var k = 0; k < cands.length; k++) { if (cands[k] !== cand && cands[k].tag === cand.tag) { r.variants.push(cands[k]); } }
+        r.probing = false;
+        setTimeout(function () { if (state.replay === r) { playReplayVariant(); } }, 1200);  // laisse le serveur fermer la connexion du sondage
+      });
+    })();
   }
   function backToLive() {
     if (!state.replay) { return; }
@@ -1624,7 +1692,12 @@
     lines.push('moteur : ' + d.moteur + ' · ' + d.resolution + ' · buffer ' + d.bufferAvance);
     lines.push('état : ' + d.etatLecteur + ' · err : ' + d.derniereErreur);
     lines.push('firmware : ' + d.firmware);
-    if (state.replay) { var rp = state.replay, off = serverOffsetSec(); lines.push('replay : format ' + rp.variants[rp.vi].f + ' (' + (rp.vi + 1) + '/' + rp.variants.length + ') · début ' + rp.at + ' · fuseau ' + ((state.serverInfo && state.serverInfo.timezone) || '?') + ' · décalage ' + (off === null ? '?' : (off / 3600) + ' h')); }
+    if (state.account) { lines.push('connexions : ' + (state.account.active_cons || '?') + ' / ' + (state.account.max_connections || '?') + ' autorisée(s)'); }
+    if (state.replay) {
+      var rp = state.replay, off = serverOffsetSec(), cv = rp.variants[rp.vi];
+      lines.push('replay : ' + (rp.probing ? 'sondage en cours' : cv ? 'format ' + cv.f + ' ' + cv.tag : 'aucun format') + ' · début ' + rp.at + ' · fuseau ' + ((state.serverInfo && state.serverInfo.timezone) || '?') + ' · décalage ' + (off === null ? '?' : (off / 3600) + ' h'));
+      if (rp.probe && rp.probe.length) { lines.push('sondage : ' + rp.probe.join(' | ')); }
+    }
     lines.push('');
     lines.push('—— JOURNAL (' + DBG.length + ' evts) ——');
     var important = [], stats = [];
