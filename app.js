@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.5.0';
+  var VERSION = '1.5.1';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -49,7 +49,7 @@
   }
 
   // ---------- Stockage ----------
-  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history', archive: 'myiptv.archive', replayFmt: 'myiptv.replayFmt' };
+  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history', archive: 'myiptv.archive', replayFmt: 'myiptv.replayFmt', replayStat: 'myiptv.replayStat' };
   var DEFAULT_WELCOME = 'Diagne Family IPTV';
   // Certains webviews TV (VIDAA sideload) ne conservent pas le localStorage entre
   // deux ouvertures. On double donc chaque écriture avec un cookie longue durée,
@@ -257,7 +257,7 @@
   var VIEW_CAP = 400;
   // Groupe virtuel des chaînes avec replay (liste fournie par le fournisseur, rafraîchie 1×/jour).
   var REPLAY_GROUP = '⏪ Replay';
-  function isReplayChan(c) { var sid = streamIdOf(c.url); return !!(sid && isArchive(sid)); }
+  function isReplayChan(c) { var sid = streamIdOf(c.url); return !!(sid && isArchive(sid) && !replayBad(sid)); }
   function replayCount() {
     if (!state.archive || !state.archive.ids) { return 0; }
     var n = 0;
@@ -714,9 +714,24 @@
     });
   }
   function isArchive(sid) { var a = state.archive; return !!(a && a.ids && a.ids[sid]); }
+  // Le fournisseur annonce parfois un replay qui ne marche pas : on retient le résultat réel.
+  // Échec → chaîne retirée du groupe Replay et bouton ⏪ caché pendant 3 jours, puis nouvel essai.
+  var REPLAY_BAD_MS = 3 * 86400000;
+  function replayStats() { if (!state.replayStat) { state.replayStat = load(SK.replayStat, {}) || {}; } return state.replayStat; }
+  function markReplay(sid, ok) {
+    var st = replayStats();
+    if (ok) { delete st[sid]; } else { st[sid] = Date.now(); }
+    // garde la valeur petite (cookie de secours < 3800 car.) : on oublie les plus vieux
+    var keys = []; for (var k in st) { if (st.hasOwnProperty(k)) { keys.push(k); } }
+    keys.sort(function (a, b) { return st[b] - st[a]; });
+    for (var i = 150; i < keys.length; i++) { delete st[keys[i]]; }
+    save(SK.replayStat, st);
+    dbg('replay-mark', { sid: sid, ok: ok ? 1 : 0 });
+  }
+  function replayBad(sid) { var t = replayStats()[sid]; return !!(t && Date.now() - t < REPLAY_BAD_MS); }
   function canRestart() {
     var ch = state.nowCh, sid = streamIdOf(ch && ch.url);
-    if (!sid || state.replay || !isArchive(sid) || !xtreamCreds()) { return false; }
+    if (!sid || state.replay || !isArchive(sid) || replayBad(sid) || !xtreamCreds()) { return false; }
     var nn = epgNowNext(sid);
     return !!(nn && nn.now && nowSec() - nn.now.start > 60);
   }
@@ -812,7 +827,8 @@
     if (r.vi + 1 < r.variants.length) { r.vi++; playReplayVariant(); return; }
     clearInterval(watchdog);
     setPlayerState('Replay indisponible pour cette émission', true);
-    toast('Replay indisponible : retour au direct');
+    markReplay(r.sid, false);
+    toast('Replay indisponible sur cette chaîne : retirée du groupe Replay');
     setTimeout(function () { if (state.replay === r) { backToLive(); } }, 3500);
   }
   function playFromStart() {
@@ -838,9 +854,10 @@
       if (i >= cands.length) {
         r.probing = false;
         dbg('replay-none', { essais: cands.length });
+        markReplay(r.sid, false);
         setBusy(false);
         setPlayerState('Le fournisseur ne renvoie pas ce replay', true);
-        toast('Replay indisponible : retour au direct');
+        toast('Replay indisponible sur cette chaîne : retirée du groupe Replay');
         setTimeout(function () { if (state.replay === r) { backToLive(); } }, 4000);
         return;
       }
@@ -2078,6 +2095,7 @@
         state.replay.started = true;
         save(SK.replayFmt, rv.f + '|' + rv.tag);              // la prochaine fois, ce format d'abord
         dbg('replay-ok', { f: rv.f, cas: rv.tag });
+        markReplay(state.replay.sid, true);
         setPlayerState('Replay depuis ' + hm(state.replay.prog.start));
       }
       if (state.histPending) {
