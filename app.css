@@ -307,3 +307,23 @@ html, body {
 .epg-fill { height: 100%; width: 0; background: #e50914; }
 .epg-next { font-size: 2.1rem; color: #bdbdbd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player.replay .player-title::before { content: "⏪ "; }
+
+/* Test de débit façon fast.com */
+.speed { position: fixed; inset: 0; z-index: 61; background: #0b0b0f; display: flex; align-items: center; justify-content: center; }
+.speed[hidden] { display: none !important; }
+.speed-box { text-align: center; width: 120rem; max-width: 92vw; }
+.speed-title { font-size: 3rem; color: #9a9aa2; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 3rem; }
+.speed-main { display: flex; align-items: baseline; justify-content: center; gap: 2rem; }
+.speed-val { font-size: 22rem; font-weight: 300; line-height: 1; color: #8c8c96; font-variant-numeric: tabular-nums; transition: color .4s; }
+.speed-unit { font-size: 5rem; color: #8c8c96; }
+.speed.done .speed-val, .speed.done .speed-unit { color: #fff; }
+.speed-phase { font-size: 2.6rem; color: #bdbdc4; margin: 2rem 0 3rem; min-height: 3.2rem; }
+.speed-more { display: flex; justify-content: center; gap: 6rem; margin-bottom: 3rem; }
+.sm-k { font-size: 2rem; color: #8c8c96; }
+.sm-v { font-size: 3.4rem; color: #fff; margin-top: .6rem; font-variant-numeric: tabular-nums; }
+.speed-verdict { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2rem 4rem; font-size: 2.4rem; margin-bottom: 3rem; }
+.sv-row.ok span { color: #3ddc84; } .sv-row.ko span { color: #ff5a5f; }
+.sv-row em { color: #8c8c96; font-style: normal; font-size: 2rem; }
+.sv-note { flex-basis: 100%; font-size: 2.1rem; color: #ffcf6b; }
+.speed-actions { display: flex; justify-content: center; gap: 2.4rem; }
+.speed-note { margin-top: 3rem; font-size: 1.8rem; color: #6f6f78; }

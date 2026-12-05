@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.5.1';
+  var VERSION = '1.6.0';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -882,6 +882,149 @@
     removeClass($('player'), 'replay');
     toast('Retour au direct');
     openChannel(state.playIndex);
+  }
+
+  // ---------- Test de débit (façon fast.com) ----------
+  // Mesure le débit Internet réel de la TV vers les serveurs de test publics de Cloudflare
+  // (speed.cloudflare.com, CORS ouvert). N'utilise PAS notre worker : aucun impact sur le plan gratuit.
+  var SPEED_HOST = 'https://speed.cloudflare.com';
+  var speedRun = 0, speedXhrs = [];
+  function openSpeed() {
+    state.speedReturn = state.layer;
+    state.layer = 'speed';
+    show($('speed'));
+    focusSpeedBtn(1);
+    runSpeed();
+  }
+  function closeSpeed() {
+    speedRun++; speedAbort();
+    hide($('speed'));
+    state.layer = 'none';
+  }
+  function focusSpeedBtn(i) {
+    state.speedBtn = i;
+    var b = [$('speed-again'), $('speed-close')];
+    for (var j = 0; j < b.length; j++) { if (j === i) { addClass(b[j], 'focused'); } else { removeClass(b[j], 'focused'); } }
+  }
+  function speedAbort() { for (var i = 0; i < speedXhrs.length; i++) { try { speedXhrs[i].abort(); } catch (e) {} } speedXhrs = []; }
+  function fmtMbps(v) { return v >= 100 ? String(Math.round(v)) : v >= 10 ? v.toFixed(0) : v.toFixed(1); }
+  function speedShow(v, phase, done) {
+    $('speed-val').textContent = fmtMbps(v);
+    $('speed-phase').textContent = phase;
+    if (done) { addClass($('speed'), 'done'); } else { removeClass($('speed'), 'done'); }
+  }
+  function speedMore(k, v) { $('speed-' + k).textContent = v; }
+  function runSpeed() {
+    var run = ++speedRun; speedAbort();
+    speedShow(0, 'Mesure de la latence…', false);
+    speedMore('lat', '—'); speedMore('down', '—'); speedMore('up', '—');
+    $('speed-verdict').innerHTML = '';
+    hide($('speed-more-box'));
+    speedLatency(run, function (lat) {
+      if (run !== speedRun) { return; }
+      speedMore('lat', lat ? lat + ' ms' : '—');
+      speedDownload(run, function (down) {
+        if (run !== speedRun) { return; }
+        speedMore('down', fmtMbps(down) + ' Mbps');
+        speedShow(down, 'Envoi (upload)…', false);
+        show($('speed-more-box'));
+        speedUpload(run, function (up) {
+          if (run !== speedRun) { return; }
+          speedMore('up', up ? fmtMbps(up) + ' Mbps' : '—');
+          speedShow(down, 'Ton débit Internet sur la TV', true);
+          speedVerdict(down, lat);
+          dbg('speed', { down: Math.round(down), up: Math.round(up || 0), lat: lat || 0 });
+        });
+      });
+    });
+  }
+  // Latence : plus petit aller-retour sur 6 petites requêtes.
+  function speedLatency(run, cb) {
+    var best = 0, n = 0;
+    (function one() {
+      if (run !== speedRun) { return; }
+      if (n >= 6) { cb(best); return; }
+      n++;
+      var x = new XMLHttpRequest(), t0 = Date.now();
+      speedXhrs.push(x);
+      x.open('GET', SPEED_HOST + '/__down?bytes=0&r=' + Math.random(), true);
+      x.onreadystatechange = function () {
+        if (x.readyState === 4) { var d = Date.now() - t0; if (x.status === 200 && (!best || d < best)) { best = d; } one(); }
+      };
+      try { x.send(); } catch (e) { one(); }
+    })();
+  }
+  // Téléchargement : 4 flux en parallèle pendant ~12 s, débit affiché en direct (fenêtre glissante 2 s).
+  function speedDownload(run, cb) {
+    var STREAMS = 4, DURATION = 12000, CHUNK = 25000000;
+    var t0 = Date.now(), total = 0, samples = [], timer, finished = false;
+    function start() {
+      if (finished || run !== speedRun) { return; }
+      var x = new XMLHttpRequest(), last = 0;
+      speedXhrs.push(x);
+      x.open('GET', SPEED_HOST + '/__down?bytes=' + CHUNK + '&r=' + Math.random(), true);
+      try { x.responseType = 'blob'; } catch (e) {}
+      x.onprogress = function (ev) { total += ev.loaded - last; last = ev.loaded; };
+      x.onloadend = function () { if (!finished) { start(); } };
+      try { x.send(); } catch (e) {}
+    }
+    for (var i = 0; i < STREAMS; i++) { start(); }
+    timer = setInterval(function () {
+      if (run !== speedRun) { clearInterval(timer); return; }
+      var now = Date.now();
+      samples.push({ t: now, b: total });
+      while (samples.length > 1 && now - samples[0].t > 2000) { samples.shift(); }
+      var s0 = samples[0], mbps = s0 && now > s0.t ? (total - s0.b) * 8 / ((now - s0.t) / 1000) / 1e6 : 0;
+      speedShow(mbps, 'Téléchargement…', false);
+      if (now - t0 >= DURATION) {
+        finished = true; clearInterval(timer); speedAbort();
+        // Résultat : moyenne après la montée en charge (on ignore les 3 premières secondes).
+        cb(state.speedWarm ? Math.max(0, (total - state.speedWarm.b) * 8 / ((now - state.speedWarm.t) / 1000) / 1e6) : mbps);
+        state.speedWarm = null;
+      } else if (now - t0 >= 3000 && !state.speedWarm) {
+        state.speedWarm = { t: now, b: total };
+      }
+    }, 250);
+  }
+  // Envoi : 3 flux de 2 Mo pendant ~7 s.
+  function speedUpload(run, cb) {
+    var STREAMS = 3, DURATION = 7000, SIZE = 2000000;
+    var payload; try { payload = new Blob([new Uint8Array(SIZE)], { type: 'application/octet-stream' }); } catch (e) { cb(0); return; }
+    var t0 = Date.now(), total = 0, finished = false, warm = null;
+    function start() {
+      if (finished || run !== speedRun) { return; }
+      var x = new XMLHttpRequest(), last = 0;
+      speedXhrs.push(x);
+      x.open('POST', SPEED_HOST + '/__up?r=' + Math.random(), true);
+      if (x.upload) { x.upload.onprogress = function (ev) { total += ev.loaded - last; last = ev.loaded; }; }
+      x.onloadend = function () { if (!finished) { start(); } };
+      try { x.send(payload); } catch (e) {}
+    }
+    for (var i = 0; i < STREAMS; i++) { start(); }
+    var timer = setInterval(function () {
+      if (run !== speedRun) { clearInterval(timer); return; }
+      var now = Date.now();
+      if (!warm && now - t0 >= 2000) { warm = { t: now, b: total }; }
+      if (now - t0 >= DURATION) {
+        finished = true; clearInterval(timer); speedAbort();
+        cb(warm && now > warm.t ? (total - warm.b) * 8 / ((now - warm.t) / 1000) / 1e6 : 0);
+      }
+    }, 250);
+  }
+  function speedVerdict(down, lat) {
+    var rows = [
+      ['4K / UHD', 25], ['Full HD 1080p', 10], ['HD 720p', 5]
+    ], html = '';
+    for (var i = 0; i < rows.length; i++) {
+      var ok = down >= rows[i][1];
+      html += '<div class="sv-row ' + (ok ? 'ok' : 'ko') + '"><span>' + (ok ? '✓' : '✗') + '</span> ' + esc(rows[i][0]) + ' <em>(≈ ' + rows[i][1] + ' Mbps)</em></div>';
+    }
+    if (down >= 85 && down <= 100) {
+      html += '<div class="sv-note">Résultat proche de 100 Mbps : c’est souvent la limite du port réseau (Ethernet 100 Mbit/s) ou du Wi-Fi de la TV, pas de ta box.</div>';
+    } else if (down < 25) {
+      html += '<div class="sv-note">Débit faible pour la 4K : vérifie si d’autres appareils téléchargent, ou rapproche la TV de la box (ou utilise un câble).</div>';
+    }
+    $('speed-verdict').innerHTML = html;
   }
 
   // ---------- Testeur de touches ----------
@@ -1813,7 +1956,7 @@
     if ($('home-name-input')) { grid.push([$('home-name-input')]); }
     var dels = [].slice.call($('sources-list').getElementsByClassName('src-del'));
     for (var k = 0; k < dels.length; k++) { grid.push([dels[k]]); }
-    if ($('key-test')) { grid.push([$('key-test'), $('epg-test')]); }
+    if ($('key-test')) { grid.push([$('speed-test'), $('key-test'), $('epg-test')]); }
     if ($('setup-tips')) { grid.push([$('setup-tips')]); }   // astuces : focusable pour pouvoir y défiler
     state.grid = grid;
   }
@@ -1885,6 +2028,8 @@
       setSetupMode(el.getAttribute('data-mode')); buildSetupGrid(); focus(0, state.c);
     } else if (hasClass(el, 'inp')) {
       startEdit(el);
+    } else if (el.id === 'speed-test') {
+      openSpeed();
     } else if (el.id === 'epg-test') {
       checkProvider();
     } else if (el.id === 'key-test') {
@@ -1974,6 +2119,12 @@
 
     // Testeur de touches (Réglages) : affiche le code de chaque touche ; Retour ×2 pour fermer.
     if (state.layer === 'keytest') { keyTestPress(k, e); e.preventDefault(); e.stopPropagation(); return; }
+    if (state.layer === 'speed') {
+      if (is(k, KEY.LEFT) || is(k, KEY.RIGHT)) { focusSpeedBtn(is(k, KEY.LEFT) ? 0 : 1); }
+      else if (is(k, KEY.OK)) { if (state.speedBtn === 0) { runSpeed(); } else { closeSpeed(); } }
+      else if (is(k, KEY.BACK)) { closeSpeed(); }
+      e.preventDefault(); e.stopPropagation(); return;
+    }
 
     // Raccourcis globaux (hors modale) : verte = dernières chaînes, bleue / 0 = chaîne précédente.
     if (state.layer !== 'modal') {

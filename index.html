@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My IPTV</title>
 <link rel="icon" href="img/icon-400.png">
-<link rel="stylesheet" href="app.css?v=1.5.1">
+<link rel="stylesheet" href="app.css?v=1.6.0">
 </head>
 <body>
 <div id="app">
@@ -122,7 +122,7 @@
 
       <div class="sources" id="sources-list"><!-- playlists enregistrées --></div>
       <div class="setup-msg" id="setup-msg"></div>
-      <div class="setup-tools"><div class="btn focusable" id="key-test">🎮 Tester les touches</div><div class="btn focusable" id="epg-test">📺 Programmes &amp; replay du fournisseur</div></div>
+      <div class="setup-tools"><div class="btn focusable" id="speed-test">⚡ Test de débit</div><div class="btn focusable" id="key-test">🎮 Tester les touches</div><div class="btn focusable" id="epg-test">📺 Programmes &amp; replay du fournisseur</div></div>
       <div class="tips focusable" id="setup-tips"><!-- astuces télécommande --></div>
     </div>
   </section>
@@ -177,6 +177,26 @@
     <div class="recents-hint">◀ ▶ Naviguer &nbsp;·&nbsp; OK Regarder &nbsp;·&nbsp; Retour Fermer</div>
   </div>
 
+  <!-- ---------- Test de débit (Réglages) ---------- -->
+  <div class="speed" id="speed" hidden>
+    <div class="speed-box">
+      <div class="speed-title">Test de débit</div>
+      <div class="speed-main"><span class="speed-val" id="speed-val">0</span><span class="speed-unit">Mbps</span></div>
+      <div class="speed-phase" id="speed-phase">Préparation…</div>
+      <div class="speed-more" id="speed-more-box" hidden>
+        <div class="sm-item"><div class="sm-k">Latence</div><div class="sm-v" id="speed-lat">—</div></div>
+        <div class="sm-item"><div class="sm-k">Téléchargement</div><div class="sm-v" id="speed-down">—</div></div>
+        <div class="sm-item"><div class="sm-k">Envoi</div><div class="sm-v" id="speed-up">—</div></div>
+      </div>
+      <div class="speed-verdict" id="speed-verdict"></div>
+      <div class="speed-actions">
+        <div class="btn btn-primary focusable" id="speed-again">&#8635; Relancer</div>
+        <div class="btn focusable" id="speed-close">Fermer</div>
+      </div>
+      <div class="speed-note">Débit réel de la TV vers Internet (serveurs de test Cloudflare). Arrête la vidéo et les autres appareils pour une mesure juste.</div>
+    </div>
+  </div>
+
   <!-- ---------- Modale (infos / diagnostic) ---------- -->
   <div class="modal" id="modal" aria-hidden="true">
     <div class="modal-box">
@@ -199,6 +219,6 @@
 <!-- Moteurs de lecture résilients (embarqués localement). Absents = repli natif. -->
 <script src="vendor/hls.min.js" onerror="window.__noHls=1"></script>
 <script src="vendor/mpegts.min.js" onerror="window.__noMpegts=1"></script>
-<script src="app.js?v=1.5.1"></script>
+<script src="app.js?v=1.6.0"></script>
 </body>
 </html>
