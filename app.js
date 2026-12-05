@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.6.0';
+  var VERSION = '1.6.1';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -908,7 +908,23 @@
   }
   function speedAbort() { for (var i = 0; i < speedXhrs.length; i++) { try { speedXhrs[i].abort(); } catch (e) {} } speedXhrs = []; }
   function fmtMbps(v) { return v >= 100 ? String(Math.round(v)) : v >= 10 ? v.toFixed(0) : v.toFixed(1); }
+  // Échelle non linéaire du cadran (comme les testeurs de débit) : Mbps → fraction 0..1.
+  var GAUGE_PTS = [[0, 0], [5, .1], [10, .2], [25, .35], [50, .5], [100, .68], [150, .8], [250, .9], [500, 1]];
+  function gaugeFrac(v) {
+    if (v <= 0) { return 0; }
+    for (var i = 1; i < GAUGE_PTS.length; i++) {
+      var a = GAUGE_PTS[i - 1], b = GAUGE_PTS[i];
+      if (v <= b[0]) { return a[1] + (b[1] - a[1]) * (v - a[0]) / (b[0] - a[0]); }
+    }
+    return 1;
+  }
+  function setGauge(v) {
+    var f = gaugeFrac(v), fill = $('g-fill'), nd = $('g-needle');
+    if (fill) { fill.style.strokeDashoffset = String(801.1 * (1 - f)); }
+    if (nd) { var r = 'rotate(' + (-135 + 270 * f) + 'deg)'; nd.style.transform = r; nd.style.webkitTransform = r; }
+  }
   function speedShow(v, phase, done) {
+    setGauge(v);
     $('speed-val').textContent = fmtMbps(v);
     $('speed-phase').textContent = phase;
     if (done) { addClass($('speed'), 'done'); } else { removeClass($('speed'), 'done'); }

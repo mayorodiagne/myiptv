@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My IPTV</title>
 <link rel="icon" href="img/icon-400.png">
-<link rel="stylesheet" href="app.css?v=1.6.0">
+<link rel="stylesheet" href="app.css?v=1.6.1">
 </head>
 <body>
 <div id="app">
@@ -181,7 +181,16 @@
   <div class="speed" id="speed" hidden>
     <div class="speed-box">
       <div class="speed-title">Test de débit</div>
-      <div class="speed-main"><span class="speed-val" id="speed-val">0</span><span class="speed-unit">Mbps</span></div>
+      <div class="gauge">
+        <svg class="gauge-svg" viewBox="0 0 400 400" aria-hidden="true">
+          <defs><linearGradient id="g-grad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff2a36"/><stop offset="1" stop-color="#ff9a3d"/></linearGradient></defs>
+          <path d="M 79.8 320.2 A 170 170 0 1 1 320.2 320.2" class="g-track"/>
+          <path d="M 79.8 320.2 A 170 170 0 1 1 320.2 320.2" class="g-fill" id="g-fill"/>
+          <line x1="88.3" y1="311.7" x2="79.8" y2="320.2" class="g-tick"/><text x="109.5" y="296.5" class="g-lbl">0</text><line x1="49.7" y1="248.8" x2="38.3" y2="252.5" class="g-tick"/><text x="78.3" y="245.6" class="g-lbl">5</text><line x1="43.9" y1="175.3" x2="32.1" y2="173.4" class="g-tick"/><text x="73.6" y="186.0" class="g-lbl">10</text><line x1="97.4" y1="79.9" x2="89.6" y2="70.7" class="g-tick"/><text x="116.9" y="108.7" class="g-lbl">25</text><line x1="200.0" y1="42.0" x2="200.0" y2="30.0" class="g-tick"/><text x="200.0" y="78.0" class="g-lbl">50</text><line x1="318.5" y1="95.5" x2="327.5" y2="87.6" class="g-tick"/><text x="296.0" y="121.4" class="g-lbl">100</text><line x1="356.1" y1="175.3" x2="367.9" y2="173.4" class="g-tick"/><text x="326.4" y="186.0" class="g-lbl">150</text><line x1="350.3" y1="248.8" x2="361.7" y2="252.5" class="g-tick"/><text x="321.7" y="245.6" class="g-lbl">250</text><line x1="311.7" y1="311.7" x2="320.2" y2="320.2" class="g-tick"/><text x="290.5" y="296.5" class="g-lbl">500</text>
+          <g class="g-needle" id="g-needle"><line x1="200" y1="200" x2="200" y2="62"/><circle cx="200" cy="200" r="9"/></g>
+        </svg>
+        <div class="gauge-center"><div class="speed-val" id="speed-val">0</div><div class="speed-unit">Mbps</div></div>
+      </div>
       <div class="speed-phase" id="speed-phase">Préparation…</div>
       <div class="speed-more" id="speed-more-box" hidden>
         <div class="sm-item"><div class="sm-k">Latence</div><div class="sm-v" id="speed-lat">—</div></div>
@@ -219,6 +228,6 @@
 <!-- Moteurs de lecture résilients (embarqués localement). Absents = repli natif. -->
 <script src="vendor/hls.min.js" onerror="window.__noHls=1"></script>
 <script src="vendor/mpegts.min.js" onerror="window.__noMpegts=1"></script>
-<script src="app.js?v=1.6.0"></script>
+<script src="app.js?v=1.6.1"></script>
 </body>
 </html>
