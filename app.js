@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.4.3';
+  var VERSION = '1.5.0';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -223,6 +223,7 @@
             state.channels = all;
             rebuildGroups();
             hideLoading();
+            loadArchiveList();             // pour le groupe « ⏪ Replay » (en cache 24 h)
             if (hadError && !all.length) { toast('Erreur playlist : ' + hadError.message); }
             else if (hadError) { toast('Une playlist n’a pas pu être chargée'); }
             if (done) { done(); }
@@ -254,6 +255,15 @@
 
   // ---------- Filtrage affiché ----------
   var VIEW_CAP = 400;
+  // Groupe virtuel des chaînes avec replay (liste fournie par le fournisseur, rafraîchie 1×/jour).
+  var REPLAY_GROUP = '⏪ Replay';
+  function isReplayChan(c) { var sid = streamIdOf(c.url); return !!(sid && isArchive(sid)); }
+  function replayCount() {
+    if (!state.archive || !state.archive.ids) { return 0; }
+    var n = 0;
+    for (var i = 0; i < state.channels.length; i++) { var c = state.channels[i]; if ((c.ptype || 'live') === 'live' && isReplayChan(c)) { n++; } }
+    return n;
+  }
   function computeView() {
     var list, i;
     if (state.tab === 'fav') {
@@ -264,7 +274,8 @@
       for (i = 0; i < state.channels.length; i++) {
         var c = state.channels[i];
         if ((c.ptype || 'live') !== t) { continue; }
-        if (state.group === 'Tous' || c.group === state.group) { list.push(c); }
+        if (state.group === REPLAY_GROUP) { if (isReplayChan(c)) { list.push(c); } }
+        else if (state.group === 'Tous' || c.group === state.group) { list.push(c); }
       }
     }
     state.viewFull = list;
@@ -1087,7 +1098,9 @@
   function renderGroups() {
     if (!isTypeTab(state.tab)) { $('groupbar').innerHTML = ''; return; }
     state.groups = (state.groupsByType && state.groupsByType[typeOfTab(state.tab)]) || [];
-    var gs = ['Tous'].concat(state.groups);
+    var gs = ['Tous'];
+    if (typeOfTab(state.tab) === 'live' && replayCount()) { gs.push(REPLAY_GROUP); }
+    gs = gs.concat(state.groups);
     var html = '';
     for (var i = 0; i < gs.length; i++) {
       html += '<div class="group-chip focusable' + (gs[i] === state.group ? ' active' : '') +
