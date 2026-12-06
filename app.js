@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.8.0';
+  var VERSION = '1.8.1';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -49,7 +49,7 @@
   }
 
   // ---------- Stockage ----------
-  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history', archive: 'myiptv.archive', replayFmt: 'myiptv.replayFmt', replayStat: 'myiptv.replayStat' };
+  var SK = { sources: 'myiptv.sources', favorites: 'myiptv.favorites', lastGroup: 'myiptv.lastGroup', quality: 'myiptv.quality', conn: 'myiptv.conn', welcome: 'myiptv.welcome', history: 'myiptv.history', archive: 'myiptv.archive', replayFmt: 'myiptv.replayFmt', replayStat: 'myiptv.replayStat', ytQ: 'myiptv.ytQ' };
   var DEFAULT_WELCOME = 'Diagne Family IPTV';
   // Certains webviews TV (VIDAA sideload) ne conservent pas le localStorage entre
   // deux ouvertures. On double donc chaque écriture avec un cookie longue durée,
@@ -1049,6 +1049,34 @@
   // N'utilise PAS notre worker, aucun impact sur le plan gratuit Cloudflare. Pas de clé API nécessaire.
   var YT_TRIAL_LIST = 'UU178EmfQAV3OT-UpuO6WUMg';   // vidéos de la chaîne Omar & Hana
   var ytPlayer = null, ytBarTimer = null, ytFocusTimer = null;
+  // Taille réelle du lecteur (agrandi à l'écran par CSS). YouTube choisit la qualité d'après
+  // cette taille : 720p au lieu de 1080p évite l'erreur 5 (décodage) de la TV.
+  // En cas d'erreur 5 on descend d'un cran ; le cran qui marche est mémorisé.
+  var YT_SIZES = [[1280, 720], [854, 480], [640, 360]];
+  function ytFit() {
+    var q = Math.max(0, Math.min(YT_SIZES.length - 1, +load(SK.ytQ, 0) || 0));
+    var w = YT_SIZES[q][0], h = YT_SIZES[q][1], f = $('yt').firstElementChild;
+    var sx = (window.innerWidth || 1920) / w, sy = (window.innerHeight || 1080) / h;
+    f.style.left = '0'; f.style.top = '0'; f.style.right = 'auto'; f.style.bottom = 'auto';
+    f.style.width = w + 'px'; f.style.height = h + 'px';
+    f.style.webkitTransformOrigin = f.style.transformOrigin = '0 0';
+    setTransform(f, 'scale(' + sx + ',' + sy + ')');
+    return q;
+  }
+  function ytRecover(code) {
+    var pos = state.ytPos || {}, o = state.ytOpts || {}, ids = o.ids;
+    if (!ids) { try { ids = ytPlayer.getPlaylist(); } catch (e) {} }
+    if (!ids || !ids.length) { ytMsg('Erreur YouTube (' + code + ')'); return; }
+    var idx = typeof pos.i === 'number' && pos.i >= 0 ? pos.i : (o.index || 0);
+    var vid = ids[idx], fails = state.ytFail[vid] = (state.ytFail[vid] || 0) + 1;
+    var q = +load(SK.ytQ, 0) || 0, start = Math.max(0, (pos.id === vid ? pos.t : 0) - 2);
+    if (q < YT_SIZES.length - 1) { q++; save(SK.ytQ, q); }
+    if (fails > 3) { idx = (idx + 1) % ids.length; start = 0; ytMsg('Vidéo illisible sur la TV, suivante…'); }
+    else { ytMsg('Petit souci de lecture, reprise en ' + YT_SIZES[q][1] + 'p…'); }
+    dbg('yt-recover', { code: code, vid: vid, fails: fails, q: q, at: Math.round(start) });
+    state.ytOpts = { ids: ids, index: idx, start: start, onClose: o.onClose };
+    setTimeout(function () { if (state.layer === 'yt') { ytCreate(); } }, 800);
+  }
   function ytMsg(t) { $('yt-title').textContent = t; ytShowBar(); }
   function ytShowBar() {
     removeClass($('yt-bar'), 'hidden');
@@ -1058,6 +1086,7 @@
   // opts (facultatif) : { ids: [...], index: n } → joue ces vidéos ; sinon la playlist d'essai.
   function openYt(opts) {
     state.ytOpts = opts || null;
+    state.ytFail = {}; state.ytPos = null;
     state.layer = 'yt';
     show($('yt'));
     ytMsg('Chargement de YouTube…');
@@ -1066,6 +1095,10 @@
     ytFocusTimer = setInterval(function () {
       var ae = document.activeElement;
       if (ae && ae.tagName === 'IFRAME') { try { ae.blur(); } catch (e) {} try { window.focus(); } catch (e2) {} dbg('yt-focus-back', {}); }
+      // Position courante : pour reprendre au même endroit après une erreur.
+      try { if (ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) {
+        state.ytPos = { i: ytPlayer.getPlaylistIndex(), t: ytPlayer.getCurrentTime(), id: (ytPlayer.getVideoData() || {}).video_id };
+      } } catch (e3) {}
     }, 500);
     if (window.YT && window.YT.Player) { ytCreate(); return; }
     window.onYouTubeIframeAPIReady = function () { if (state.layer === 'yt') { ytCreate(); } };
@@ -1079,6 +1112,7 @@
   function ytCreate() {
     if (ytPlayer) { try { ytPlayer.destroy(); } catch (e) {} ytPlayer = null; }
     if (!$('yt-player')) { var d = document.createElement('div'); d.id = 'yt-player'; $('yt').firstElementChild.appendChild(d); }
+    var q = ytFit();
     ytPlayer = new YT.Player('yt-player', {
       width: '100%', height: '100%',
       playerVars: ytVars({ autoplay: 1, controls: 0, rel: 0, fs: 0,
@@ -1087,8 +1121,8 @@
         onReady: function (ev) {
           try { ev.target.getIframe().setAttribute('tabindex', '-1'); } catch (e) {}
           var o = state.ytOpts;
-          try { if (o && o.ids) { ev.target.loadPlaylist(o.ids.slice(0, 200), o.index || 0); } else { ev.target.playVideo(); } } catch (e) {}
-          dbg('yt-ready', { n: o && o.ids ? o.ids.length : 0 });
+          try { if (o && o.ids) { ev.target.loadPlaylist(o.ids.slice(0, 200), o.index || 0, o.start || 0); } else { ev.target.playVideo(); } } catch (e) {}
+          dbg('yt-ready', { n: o && o.ids ? o.ids.length : 0, h: YT_SIZES[q][1] });
         },
         onStateChange: function (ev) {
           if (ev.data === 1) {
@@ -1102,6 +1136,7 @@
           // 101/150 : l'auteur interdit la lecture hors de YouTube → on passe à la suivante.
           dbg('yt-error', { code: ev.data });
           if (ev.data === 101 || ev.data === 150 || ev.data === 100) { ytMsg('Vidéo non disponible ici, suivante…'); setTimeout(function () { try { ytPlayer.nextVideo(); } catch (e) {} }, 1500); }
+          else if (ev.data === 5) { ytRecover(5); }
           else { ytMsg('Erreur YouTube (' + ev.data + ')'); }
         }
       }
@@ -2503,6 +2538,7 @@
   window.MyIPTV = {
     version: VERSION,
     logs: function () { return DBG.slice(); },
+    ytErr: function (c) { ytRecover(c || 5); },   // test : simule une erreur du lecteur YouTube
     state: function () {
       var el = currentEl();
       return {
