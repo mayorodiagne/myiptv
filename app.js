@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.7.0';
+  var VERSION = '1.8.0';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -284,7 +284,7 @@
   }
 
   // ---------- Rendu : menu ----------
-  var TABS = ['home', 'search', 'live', 'movies', 'series', 'fav', 'settings'];
+  var TABS = ['home', 'search', 'live', 'movies', 'series', 'fav', 'kids', 'settings'];
   function typeOfTab(tab) { return (tab === 'movies' || tab === 'series') ? tab : 'live'; }
   function isTypeTab(tab) { return tab === 'live' || tab === 'movies' || tab === 'series'; }
   function renderMenu() {
@@ -295,6 +295,7 @@
       { tab: 'movies', label: 'Films' },
       { tab: 'series', label: 'Séries' },
       { tab: 'fav', label: 'Favoris' },
+      { tab: 'kids', label: 'Enfants' },
       { tab: 'settings', label: 'Réglages' }
     ];
     var html = '';
@@ -1054,7 +1055,9 @@
     clearTimeout(ytBarTimer);
     ytBarTimer = setTimeout(function () { if (ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) { addClass($('yt-bar'), 'hidden'); } }, 4000);
   }
-  function openYt() {
+  // opts (facultatif) : { ids: [...], index: n } → joue ces vidéos ; sinon la playlist d'essai.
+  function openYt(opts) {
+    state.ytOpts = opts || null;
     state.layer = 'yt';
     show($('yt'));
     ytMsg('Chargement de YouTube…');
@@ -1078,13 +1081,14 @@
     if (!$('yt-player')) { var d = document.createElement('div'); d.id = 'yt-player'; $('yt').firstElementChild.appendChild(d); }
     ytPlayer = new YT.Player('yt-player', {
       width: '100%', height: '100%',
-      playerVars: { listType: 'playlist', list: YT_TRIAL_LIST, autoplay: 1, controls: 0, rel: 0, fs: 0,
-        disablekb: 1, iv_load_policy: 3, playsinline: 1, enablejsapi: 1, origin: location.origin },
+      playerVars: ytVars({ autoplay: 1, controls: 0, rel: 0, fs: 0,
+        disablekb: 1, iv_load_policy: 3, playsinline: 1, enablejsapi: 1, hl: 'fr', cc_lang_pref: 'fr', origin: location.origin }),
       events: {
         onReady: function (ev) {
           try { ev.target.getIframe().setAttribute('tabindex', '-1'); } catch (e) {}
-          try { ev.target.playVideo(); } catch (e) {}
-          dbg('yt-ready', {});
+          var o = state.ytOpts;
+          try { if (o && o.ids) { ev.target.loadPlaylist(o.ids.slice(0, 200), o.index || 0); } else { ev.target.playVideo(); } } catch (e) {}
+          dbg('yt-ready', { n: o && o.ids ? o.ids.length : 0 });
         },
         onStateChange: function (ev) {
           if (ev.data === 1) {
@@ -1103,11 +1107,19 @@
       }
     });
   }
+  function ytVars(v) {
+    if (!state.ytOpts) { v.listType = 'playlist'; v.list = YT_TRIAL_LIST; }
+    return v;
+  }
   function closeYt() {
     clearInterval(ytFocusTimer); clearTimeout(ytBarTimer);
-    if (ytPlayer) { try { ytPlayer.destroy(); } catch (e) {} ytPlayer = null; }
+    var idx = -1;
+    if (ytPlayer) { try { idx = ytPlayer.getPlaylistIndex(); } catch (e) {} try { ytPlayer.destroy(); } catch (e2) {} ytPlayer = null; }
     hide($('yt'));
     state.layer = 'none';
+    // Retour à l'onglet Enfants : on se place sur la dernière vidéo regardée.
+    var o = state.ytOpts;
+    if (o && o.onClose) { o.onClose(idx >= 0 ? idx : (o.index || 0)); }
   }
   function ytKey(k) {
     var p = ytPlayer;
@@ -1125,6 +1137,92 @@
     } catch (e) { dbg('yt-key-error', { m: String(e) }); }
   }
   function fmtClock(t) { t = Math.max(0, Math.floor(t)); var m = Math.floor(t / 60), s = t % 60; return m + ':' + (s < 10 ? '0' : '') + s; }
+
+  // ---------- Onglet Enfants (catalogue YouTube choisi par les parents) ----------
+  // kids.json est généré sur le Mac (poc/kids/build_kids.py) et publié avec l'app.
+  // Chargé depuis le même site (GitHub Pages) : n'utilise PAS le worker Cloudflare.
+  var kids = null;
+  function loadKids(cb) {
+    if (kids) { cb(kids); return; }
+    var x = new XMLHttpRequest();
+    x.open('GET', 'kids.json?d=' + new Date().toISOString().slice(0, 10), true);
+    x.timeout = 15000;
+    x.onload = function () {
+      try { kids = JSON.parse(x.responseText); } catch (e) { kids = null; }
+      dbg('kids', { ok: kids ? 1 : 0, http: x.status });
+      cb(kids);
+    };
+    x.onerror = x.ontimeout = function () { dbg('kids', { ok: 0, http: x.status }); cb(null); };
+    x.send();
+  }
+  function kidsCat() {
+    var cs = (kids && kids.categories) || [];
+    for (var i = 0; i < cs.length; i++) { if (cs[i].id === state.kidsCat) { return cs[i]; } }
+    return cs[0] || null;
+  }
+  function fmtDur(s) { if (!s) { return ''; } var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + ' h ' + (m < 10 ? '0' : '') + m : m + ' min'; }
+  function renderKids(focusIdx) {
+    state.screen = 'browse';
+    state.tab = 'kids';
+    clearAllFocus();
+    showOnly('browse');
+    renderMenu();
+    if (!kids) {
+      $('groupbar').innerHTML = ''; $('channels').innerHTML = '';
+      show($('empty-channels')); $('empty-channels').textContent = 'Chargement des vidéos…';
+      buildBrowseGrid(); focus(0, TABS.indexOf('kids'));
+      loadKids(function (k) {
+        if (state.tab !== 'kids' || state.screen !== 'browse') { return; }
+        if (!k) { $('empty-channels').textContent = 'Impossible de charger la liste des vidéos. Réessaie plus tard.'; return; }
+        renderKids();
+      });
+      return;
+    }
+    var cs = kids.categories || [], cat = kidsCat();
+    if (cat) { state.kidsCat = cat.id; }
+    var html = '';
+    for (var i = 0; i < cs.length; i++) {
+      html += '<div class="group-chip focusable' + (cat && cs[i].id === cat.id ? ' active' : '') + '" data-kcat="' + esc(cs[i].id) + '">' + esc(cs[i].nom) + '</div>';
+    }
+    $('groupbar').innerHTML = '<div class="group-track" id="group-track">' + html + '</div>';
+    state.gbX = 0;
+    var items = cat ? cat.items : [], h2 = '';
+    for (var j = 0; j < items.length; j++) {
+      var v = items[j];
+      h2 += '<div class="chan kid focusable" data-k="' + j + '">' +
+        '<div class="kid-thumb"><img src="https://i.ytimg.com/vi/' + esc(v.id) + '/mqdefault.jpg" loading="lazy" onerror="this.style.visibility=\'hidden\'">' +
+        (v.d ? '<span class="kid-dur">' + esc(fmtDur(v.d)) + '</span>' : '') + '</div>' +
+        '<div class="kid-title">' + esc(v.t) + '</div><div class="kid-ch">' + esc(v.ch || '') + '</div></div>';
+    }
+    $('channels').innerHTML = h2;
+    setTransform($('channels'), 'translateY(0)');
+    if (items.length) { hide($('empty-channels')); } else { show($('empty-channels')); $('empty-channels').textContent = 'Aucune vidéo dans cette catégorie.'; }
+    buildBrowseGrid();
+    if (typeof focusIdx === 'number' && items.length) { kidsFocusCard(focusIdx); }
+    else if (focusIdx === 'chip') { focus(1, Math.max(0, cs.indexOf(cat))); }
+    else if (items.length) { focus(state.chanRowStart, 0); }
+    else { focus(0, TABS.indexOf('kids')); }
+  }
+  function kidsFocusCard(idx) {
+    for (var r = state.chanRowStart; r < state.grid.length; r++) {
+      for (var c = 0; c < state.grid[r].length; c++) {
+        if (+state.grid[r][c].getAttribute('data-k') === idx) { focus(r, c); return; }
+      }
+    }
+    focus(state.chanRowStart, 0);
+  }
+  function activateKids(el) {
+    if (el.hasAttribute('data-kcat')) { state.kidsCat = el.getAttribute('data-kcat'); renderKids('chip'); return; }
+    if (!el.hasAttribute('data-k')) { return; }
+    var cat = kidsCat(); if (!cat) { return; }
+    var idx = +el.getAttribute('data-k'), ids = [];
+    for (var i = 0; i < cat.items.length; i++) { ids.push(cat.items[i].id); }
+    var catId = cat.id;
+    dbg('kids-play', { cat: catId, i: idx });
+    openYt({ ids: ids, index: idx, onClose: function (last) {
+      if (state.tab === 'kids' && state.kidsCat === catId) { renderKids(last); }
+    } });
+  }
 
   // ---------- Testeur de touches ----------
   function openKeyTest() {
@@ -1415,13 +1513,14 @@
 
   function buildBrowseGrid() {
     var grid = [[].slice.call($('menu').getElementsByClassName('menu-item'))];
-    if (isTypeTab(state.tab)) {
+    var hasBar = isTypeTab(state.tab) || state.tab === 'kids';
+    if (hasBar) {
       grid.push([].slice.call($('groupbar').getElementsByClassName('group-chip')));
     }
     var rows = groupChannelRows(channelEls());
     for (var i = 0; i < rows.length; i++) { grid.push(rows[i]); }
     state.grid = grid;
-    state.chanRowStart = isTypeTab(state.tab) ? 2 : 1;
+    state.chanRowStart = hasBar ? 2 : 1;
   }
 
   // ---------- Focus ----------
@@ -1523,6 +1622,7 @@
     if (tab === 'home') { renderHome(); return; }
     if (tab === 'search') { renderSearch(); return; }
     if (tab === 'settings') { openSetup('manage'); return; }
+    if (tab === 'kids') { renderKids(); return; }
     // Les catégories diffèrent par type : on repart sur « Tous » en changeant de type.
     if (changedType) { state.group = 'Tous'; }
     state.screen = 'browse';
@@ -1546,6 +1646,7 @@
     var el = currentEl();
     if (!el) { return; }
     if (state.r === 0) { selectTab(el.getAttribute('data-tab')); return; }
+    if (state.tab === 'kids') { activateKids(el); return; }
     if (state.tab === 'live' && state.r === 1) { selectGroup(el.getAttribute('data-group')); return; }
     if (hasClass(el, 'chan')) {
       var i = +el.getAttribute('data-i');
