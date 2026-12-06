@@ -339,3 +339,12 @@ html, body {
 .g-needle circle { fill: #fff; }
 .gauge-center { position: absolute; left: 0; right: 0; top: 58%; text-align: center; }
 .speed.done .g-needle line { opacity: .35; }
+
+/* Essai YouTube */
+.yt { position: fixed; inset: 0; z-index: 62; background: #000; }
+.yt[hidden] { display: none !important; }
+.yt-frame, .yt-frame iframe, #yt-player { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+.yt-bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 3rem 5rem 4rem; background: linear-gradient(transparent, rgba(0,0,0,.85)); transition: opacity .4s; }
+.yt-bar.hidden { opacity: 0; }
+.yt-title { font-size: 3.4rem; color: #fff; margin-bottom: 1.2rem; }
+.yt-hint { font-size: 2.2rem; color: #bdbdc4; }

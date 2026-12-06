@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.6.1';
+  var VERSION = '1.7.0';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -1043,6 +1043,89 @@
     $('speed-verdict').innerHTML = html;
   }
 
+  // ---------- Essai YouTube (lecteur officiel intégré) ----------
+  // Joue une playlist publique via l'API IFrame de YouTube. Appels directs à youtube.com :
+  // N'utilise PAS notre worker, aucun impact sur le plan gratuit Cloudflare. Pas de clé API nécessaire.
+  var YT_TRIAL_LIST = 'UU178EmfQAV3OT-UpuO6WUMg';   // vidéos de la chaîne Omar & Hana
+  var ytPlayer = null, ytBarTimer = null, ytFocusTimer = null;
+  function ytMsg(t) { $('yt-title').textContent = t; ytShowBar(); }
+  function ytShowBar() {
+    removeClass($('yt-bar'), 'hidden');
+    clearTimeout(ytBarTimer);
+    ytBarTimer = setTimeout(function () { if (ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) { addClass($('yt-bar'), 'hidden'); } }, 4000);
+  }
+  function openYt() {
+    state.layer = 'yt';
+    show($('yt'));
+    ytMsg('Chargement de YouTube…');
+    // Le lecteur ne doit jamais garder le focus : sinon la télécommande ne nous parvient plus.
+    clearInterval(ytFocusTimer);
+    ytFocusTimer = setInterval(function () {
+      var ae = document.activeElement;
+      if (ae && ae.tagName === 'IFRAME') { try { ae.blur(); } catch (e) {} try { window.focus(); } catch (e2) {} dbg('yt-focus-back', {}); }
+    }, 500);
+    if (window.YT && window.YT.Player) { ytCreate(); return; }
+    window.onYouTubeIframeAPIReady = function () { if (state.layer === 'yt') { ytCreate(); } };
+    if (!$('yt-api')) {
+      var s = document.createElement('script');
+      s.id = 'yt-api'; s.src = 'https://www.youtube.com/iframe_api';
+      s.onerror = function () { ytMsg('Impossible de charger YouTube (réseau ?)'); dbg('yt-api-error', {}); };
+      document.head.appendChild(s);
+    }
+  }
+  function ytCreate() {
+    if (ytPlayer) { try { ytPlayer.destroy(); } catch (e) {} ytPlayer = null; }
+    if (!$('yt-player')) { var d = document.createElement('div'); d.id = 'yt-player'; $('yt').firstElementChild.appendChild(d); }
+    ytPlayer = new YT.Player('yt-player', {
+      width: '100%', height: '100%',
+      playerVars: { listType: 'playlist', list: YT_TRIAL_LIST, autoplay: 1, controls: 0, rel: 0, fs: 0,
+        disablekb: 1, iv_load_policy: 3, playsinline: 1, enablejsapi: 1, origin: location.origin },
+      events: {
+        onReady: function (ev) {
+          try { ev.target.getIframe().setAttribute('tabindex', '-1'); } catch (e) {}
+          try { ev.target.playVideo(); } catch (e) {}
+          dbg('yt-ready', {});
+        },
+        onStateChange: function (ev) {
+          if (ev.data === 1) {
+            var d = {}; try { d = ev.target.getVideoData() || {}; } catch (e) {}
+            var i = 0, n = 0; try { i = ev.target.getPlaylistIndex(); n = (ev.target.getPlaylist() || []).length; } catch (e) {}
+            ytMsg((d.title || 'Vidéo') + (n ? '  ·  ' + (i + 1) + ' / ' + n : ''));
+          } else if (ev.data === 2) { ytMsg('⏸ Pause'); }
+          dbg('yt-state', { s: ev.data });
+        },
+        onError: function (ev) {
+          // 101/150 : l'auteur interdit la lecture hors de YouTube → on passe à la suivante.
+          dbg('yt-error', { code: ev.data });
+          if (ev.data === 101 || ev.data === 150 || ev.data === 100) { ytMsg('Vidéo non disponible ici, suivante…'); setTimeout(function () { try { ytPlayer.nextVideo(); } catch (e) {} }, 1500); }
+          else { ytMsg('Erreur YouTube (' + ev.data + ')'); }
+        }
+      }
+    });
+  }
+  function closeYt() {
+    clearInterval(ytFocusTimer); clearTimeout(ytBarTimer);
+    if (ytPlayer) { try { ytPlayer.destroy(); } catch (e) {} ytPlayer = null; }
+    hide($('yt'));
+    state.layer = 'none';
+  }
+  function ytKey(k) {
+    var p = ytPlayer;
+    if (is(k, KEY.BACK)) { closeYt(); return; }
+    if (!p || !p.getPlayerState) { return; }
+    try {
+      if (is(k, KEY.OK) || is(k, KEY.PLAYPAUSE)) { if (p.getPlayerState() === 1) { p.pauseVideo(); } else { p.playVideo(); } }
+      else if (is(k, KEY.LEFT) || is(k, KEY.RIGHT)) {
+        var t = p.getCurrentTime() + (is(k, KEY.LEFT) ? -10 : 10);
+        p.seekTo(Math.max(0, t), true); ytMsg((is(k, KEY.LEFT) ? '⏪ ' : '⏩ ') + fmtClock(t));
+      }
+      else if (is(k, KEY.CHUP) || is(k, KEY.DOWN)) { p.nextVideo(); ytMsg('Vidéo suivante…'); }
+      else if (is(k, KEY.CHDOWN) || is(k, KEY.UP)) { p.previousVideo(); ytMsg('Vidéo précédente…'); }
+      else { ytShowBar(); }
+    } catch (e) { dbg('yt-key-error', { m: String(e) }); }
+  }
+  function fmtClock(t) { t = Math.max(0, Math.floor(t)); var m = Math.floor(t / 60), s = t % 60; return m + ':' + (s < 10 ? '0' : '') + s; }
+
   // ---------- Testeur de touches ----------
   function openKeyTest() {
     state.keyTest = [];
@@ -1972,7 +2055,7 @@
     if ($('home-name-input')) { grid.push([$('home-name-input')]); }
     var dels = [].slice.call($('sources-list').getElementsByClassName('src-del'));
     for (var k = 0; k < dels.length; k++) { grid.push([dels[k]]); }
-    if ($('key-test')) { grid.push([$('speed-test'), $('key-test'), $('epg-test')]); }
+    if ($('key-test')) { grid.push([$('speed-test'), $('key-test'), $('epg-test'), $('yt-test')]); }
     if ($('setup-tips')) { grid.push([$('setup-tips')]); }   // astuces : focusable pour pouvoir y défiler
     state.grid = grid;
   }
@@ -2048,6 +2131,8 @@
       openSpeed();
     } else if (el.id === 'epg-test') {
       checkProvider();
+    } else if (el.id === 'yt-test') {
+      openYt();
     } else if (el.id === 'key-test') {
       openKeyTest();
     } else if (el.id === 'test-nomac') {
@@ -2135,6 +2220,7 @@
 
     // Testeur de touches (Réglages) : affiche le code de chaque touche ; Retour ×2 pour fermer.
     if (state.layer === 'keytest') { keyTestPress(k, e); e.preventDefault(); e.stopPropagation(); return; }
+    if (state.layer === 'yt') { ytKey(k); e.preventDefault(); e.stopPropagation(); return; }
     if (state.layer === 'speed') {
       if (is(k, KEY.LEFT) || is(k, KEY.RIGHT)) { focusSpeedBtn(is(k, KEY.LEFT) ? 0 : 1); }
       else if (is(k, KEY.OK)) { if (state.speedBtn === 0) { runSpeed(); } else { closeSpeed(); } }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My IPTV</title>
 <link rel="icon" href="img/icon-400.png">
-<link rel="stylesheet" href="app.css?v=1.6.1">
+<link rel="stylesheet" href="app.css?v=1.7.0">
 </head>
 <body>
 <div id="app">
@@ -122,7 +122,7 @@
 
       <div class="sources" id="sources-list"><!-- playlists enregistrées --></div>
       <div class="setup-msg" id="setup-msg"></div>
-      <div class="setup-tools"><div class="btn focusable" id="speed-test">⚡ Test de débit</div><div class="btn focusable" id="key-test">🎮 Tester les touches</div><div class="btn focusable" id="epg-test">📺 Programmes &amp; replay du fournisseur</div></div>
+      <div class="setup-tools"><div class="btn focusable" id="speed-test">⚡ Test de débit</div><div class="btn focusable" id="key-test">🎮 Tester les touches</div><div class="btn focusable" id="epg-test">📺 Programmes &amp; replay du fournisseur</div><div class="btn focusable" id="yt-test">▶ Essai YouTube</div></div>
       <div class="tips focusable" id="setup-tips"><!-- astuces télécommande --></div>
     </div>
   </section>
@@ -178,6 +178,13 @@
   </div>
 
   <!-- ---------- Test de débit (Réglages) ---------- -->
+  <div class="yt" id="yt" hidden>
+    <div class="yt-frame"><div id="yt-player"></div></div>
+    <div class="yt-bar" id="yt-bar">
+      <div class="yt-title" id="yt-title">Chargement de YouTube…</div>
+      <div class="yt-hint">OK / ⏯ : pause · ◀ ▶ : ±10 s · CH∧∨ ou ▲▼ : vidéo suivante / précédente · ↩ : quitter</div>
+    </div>
+  </div>
   <div class="speed" id="speed" hidden>
     <div class="speed-box">
       <div class="speed-title">Test de débit</div>
@@ -228,6 +235,6 @@
 <!-- Moteurs de lecture résilients (embarqués localement). Absents = repli natif. -->
 <script src="vendor/hls.min.js" onerror="window.__noHls=1"></script>
 <script src="vendor/mpegts.min.js" onerror="window.__noMpegts=1"></script>
-<script src="app.js?v=1.6.1"></script>
+<script src="app.js?v=1.7.0"></script>
 </body>
 </html>
