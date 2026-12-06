@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.8.1';
+  var VERSION = '1.8.2';
 
   var KEY = {
     LEFT: [37], UP: [38], RIGHT: [39], DOWN: [40],
@@ -1055,7 +1055,9 @@
   var YT_SIZES = [[1280, 720], [854, 480], [640, 360]];
   function ytFit() {
     var q = Math.max(0, Math.min(YT_SIZES.length - 1, +load(SK.ytQ, 0) || 0));
-    var w = YT_SIZES[q][0], h = YT_SIZES[q][1], f = $('yt').firstElementChild;
+    // Divisé par devicePixelRatio : YouTube compte les pixels physiques (écran 2x = lecteur 2x plus grand).
+    var dpr = window.devicePixelRatio || 1;
+    var w = Math.round(YT_SIZES[q][0] / dpr), h = Math.round(YT_SIZES[q][1] / dpr), f = $('yt').firstElementChild;
     var sx = (window.innerWidth || 1920) / w, sy = (window.innerHeight || 1080) / h;
     f.style.left = '0'; f.style.top = '0'; f.style.right = 'auto'; f.style.bottom = 'auto';
     f.style.width = w + 'px'; f.style.height = h + 'px';
@@ -1073,12 +1075,28 @@
     if (q < YT_SIZES.length - 1) { q++; save(SK.ytQ, q); }
     if (fails > 3) { idx = (idx + 1) % ids.length; start = 0; ytMsg('Vidéo illisible sur la TV, suivante…'); }
     else { ytMsg('Petit souci de lecture, reprise en ' + YT_SIZES[q][1] + 'p…'); }
+    state.ytStat.rec++; state.ytStat.lastAt = pos.id === vid ? pos.t : 0;
     dbg('yt-recover', { code: code, vid: vid, fails: fails, q: q, at: Math.round(start) });
     state.ytOpts = { ids: ids, index: idx, start: start, onClose: o.onClose };
     setTimeout(function () { if (state.layer === 'yt') { ytCreate(); } }, 800);
   }
   function ytMsg(t) { $('yt-title').textContent = t; ytShowBar(); }
+  // Diagnostic affiché sous le titre : qualité réelle, avance du tampon, attentes, reprises.
+  var YT_QLBL = { tiny: '144p', small: '240p', medium: '360p', large: '480p', hd720: '720p', hd1080: '1080p', hd1440: '1440p', hd2160: '4K' };
+  function ytDiag() {
+    var p = ytPlayer, d = state.ytStat || {}, parts = [];
+    try {
+      var q = p.getPlaybackQuality(); if (q && q !== 'unknown') { parts.push('qualité ' + (YT_QLBL[q] || q)); }
+      var dur = p.getDuration(), cur = p.getCurrentTime(), fr = p.getVideoLoadedFraction();
+      if (dur > 0) { parts.push('tampon ' + Math.max(0, Math.round(fr * dur - cur)) + ' s'); }
+    } catch (e) {}
+    parts.push('attentes ' + (d.buf || 0));
+    parts.push('reprises ' + (d.rec || 0) + (d.lastAt != null ? ' (dernière à ' + fmtClock(d.lastAt) + ')' : ''));
+    parts.push('max ' + YT_SIZES[+load(SK.ytQ, 0) || 0][1] + 'p');
+    $('yt-diag').textContent = parts.join(' · ');
+  }
   function ytShowBar() {
+    try { ytDiag(); } catch (e) {}
     removeClass($('yt-bar'), 'hidden');
     clearTimeout(ytBarTimer);
     ytBarTimer = setTimeout(function () { if (ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) { addClass($('yt-bar'), 'hidden'); } }, 4000);
@@ -1086,7 +1104,7 @@
   // opts (facultatif) : { ids: [...], index: n } → joue ces vidéos ; sinon la playlist d'essai.
   function openYt(opts) {
     state.ytOpts = opts || null;
-    state.ytFail = {}; state.ytPos = null;
+    state.ytFail = {}; state.ytPos = null; state.ytStat = { buf: 0, rec: 0, lastAt: null };
     state.layer = 'yt';
     show($('yt'));
     ytMsg('Chargement de YouTube…');
@@ -1095,6 +1113,7 @@
     ytFocusTimer = setInterval(function () {
       var ae = document.activeElement;
       if (ae && ae.tagName === 'IFRAME') { try { ae.blur(); } catch (e) {} try { window.focus(); } catch (e2) {} dbg('yt-focus-back', {}); }
+      if (!hasClass($('yt-bar'), 'hidden')) { try { ytDiag(); } catch (e4) {} }
       // Position courante : pour reprendre au même endroit après une erreur.
       try { if (ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) {
         state.ytPos = { i: ytPlayer.getPlaylistIndex(), t: ytPlayer.getCurrentTime(), id: (ytPlayer.getVideoData() || {}).video_id };
@@ -1130,6 +1149,7 @@
             var i = 0, n = 0; try { i = ev.target.getPlaylistIndex(); n = (ev.target.getPlaylist() || []).length; } catch (e) {}
             ytMsg((d.title || 'Vidéo') + (n ? '  ·  ' + (i + 1) + ' / ' + n : ''));
           } else if (ev.data === 2) { ytMsg('⏸ Pause'); }
+          else if (ev.data === 3 && state.ytPos && state.ytPos.id === ((ev.target.getVideoData() || {}).video_id)) { state.ytStat.buf++; }
           dbg('yt-state', { s: ev.data });
         },
         onError: function (ev) {
